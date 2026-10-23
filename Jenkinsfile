@@ -9,7 +9,8 @@
 // a project API key), the plugins Pipeline, Git, JUnit, Credentials Binding and Pipeline Utility Steps,
 // and for Deploy the Azure CLI plus a managed identity allowed to deploy (see infra/jenkins).
 pipeline {
-    agent any
+    // Workspace on the container's local disk: faster than JENKINS_HOME's network share, normal file modes.
+    agent { node { label 'built-in'; customWorkspace "/tmp/workspace/${env.JOB_NAME}" } }
     options {
         timeout(time: 30, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '20'))

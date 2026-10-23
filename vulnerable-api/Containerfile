@@ -8,6 +8,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_
 WORKDIR /app
 RUN python3 -m pip install fastapi==0.143.0 uvicorn==0.54.0
 COPY app.py openapi.yaml ./
+# Readable by the unprivileged user whatever the file modes of the build context (e.g. CI checkouts on network shares).
+RUN chmod 0644 app.py openapi.yaml
 USER 10002
 EXPOSE 8001
 CMD ["python3", "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8001"]

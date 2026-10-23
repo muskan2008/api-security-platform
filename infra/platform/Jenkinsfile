@@ -5,7 +5,8 @@
 // backend tests, then `terraform apply` for infra/platform: changed code is rebuilt in Azure (az acr build)
 // and rolled out, and the API applies database migrations when it starts.
 pipeline {
-    agent any
+    // Workspace on the container's local disk: faster than JENKINS_HOME's network share, normal file modes.
+    agent { node { label 'built-in'; customWorkspace "/tmp/workspace/${env.JOB_NAME}" } }
     options {
         timeout(time: 60, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '30'))
