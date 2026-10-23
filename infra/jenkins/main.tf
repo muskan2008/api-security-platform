@@ -109,8 +109,9 @@ resource "azurerm_container_app" "jenkins" {
       name          = "jenkins-home"
       storage_type  = "AzureFile"
       storage_name  = azurerm_container_app_environment_storage.jenkins_home.name
-      # file_mode must allow execute: Jenkins/git run helper scripts from JENKINS_HOME (e.g. the git SSH wrapper).
-      mount_options = "uid=1000,gid=1000,dir_mode=0750,file_mode=0750,mfsymlinks,nobrl"
+      # Owner-only and executable: Jenkins/git run helper scripts from JENKINS_HOME, and ssh rejects
+      # private-key files readable by group/others (SMB shares ignore chmod, so the mount sets the mode).
+      mount_options = "uid=1000,gid=1000,dir_mode=0700,file_mode=0700,mfsymlinks,nobrl"
     }
   }
 
