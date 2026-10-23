@@ -1,98 +1,112 @@
-// Developer project pipeline with an API security stage.
+// Developer project pipeline with an API security scan stage.
 //
-//   Checkout -> Build -> API Security Scan (uploads the OpenAPI YAML to the platform)
+//   Build → API Security Scan: sends the project's OpenAPI YAML to the platform, waits for the scan,
+//   prints the dashboard and test-result URLs and shows the findings in Jenkins "Test Results".
 //
-// The scan stage prints the dashboard and test-result URLs returned by the backend, publishes
-// the JUnit results in Jenkins "Test Results", attaches an "API Security Dashboard" build link
-// and archives the HTML/PDF/JSON reports.
-//
-// Jenkins setup: credential `asp-ci-api-key` (Secret text = a CI_API_KEYS value of the platform).
-// Plugins: Pipeline, Git, Credentials Binding, JUnit, HTML Publisher, Timestamper.
-// Works on Linux (sh) and Windows (bat) agents that have Python 3.
-
-def runCommand(String unixCommand, String windowsCommand) {
-    if (isUnix()) {
-        return sh(returnStatus: true, script: unixCommand)
-    }
-    return bat(returnStatus: true, script: "@echo off\r\n${windowsCommand}\r\nexit /b %ERRORLEVEL%")
-}
-
-def systemPython() {
-    return env.ASP_PYTHON ?: (isUnix() ? 'python3' : 'py -3')
-}
-
+// Jenkins needs: credential 'asp-ci-api-key' (Secret text, the platform's CI key) and the plugins
+// Pipeline, Git, JUnit, Credentials Binding and Pipeline Utility Steps (for readJSON).
+// Uses only curl on the agent (included in the official Jenkins image).
 pipeline {
     agent any
     options {
-        timestamps()
-        disableConcurrentBuilds()
         timeout(time: 30, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '20'))
     }
     parameters {
-        string(name: 'PLATFORM_URL', defaultValue: env.ASP_PLATFORM_URL ?: 'https://security.example.com',
-               description: 'API Security Platform origin (HTTPS in shared environments).')
-        string(name: 'TARGET_URL', defaultValue: env.ASP_TARGET_URL ?: 'http://vulnerable-api:8001',
-               description: 'Deployed test environment of this project, as reachable FROM THE SCANNER.')
+        string(name: 'PLATFORM_URL', defaultValue: 'https://aspplatform-app.ambitiousdune-c25513ca.centralindia.azurecontainerapps.io',
+               description: 'API Security Platform address')
+        string(name: 'TARGET_URL', defaultValue: 'http://vulnerable-api',
+               description: 'Deployed API to scan, as reachable from the platform')
         string(name: 'SPEC_FILE', defaultValue: 'vulnerable-api/openapi.yaml',
-               description: 'OpenAPI YAML/JSON in this repository, uploaded to the scanner.')
+               description: 'OpenAPI YAML in this repository')
         choice(name: 'FAIL_ON_SEVERITY', choices: ['high', 'critical', 'medium', 'low'],
-               description: 'Findings at or above this severity make the build UNSTABLE.')
+               description: 'Findings at or above this severity make the build UNSTABLE')
+    }
+    // Explicit so shell steps also get the values on a job's very first build.
+    environment {
+        PLATFORM_URL = "${params.PLATFORM_URL}"
+        TARGET_URL = "${params.TARGET_URL}"
+        SPEC_FILE = "${params.SPEC_FILE}"
+        FAIL_ON_SEVERITY = "${params.FAIL_ON_SEVERITY}"
     }
     stages {
-        stage('Checkout') {
-            steps {
-                script {
-                    if (env.ASP_DEMO_SOURCE_DIR) {
-                        // Local demo without a Git server: copy the project from a folder.
-                        String copy = "-c \"import shutil,sys; [shutil.copytree(sys.argv[1]+'/'+d, d, dirs_exist_ok=True) for d in ('vulnerable-api','scripts')]\""
-                        int copied = runCommand("${systemPython()} ${copy} \"\$ASP_DEMO_SOURCE_DIR\"",
-                                                "${systemPython()} ${copy} \"%ASP_DEMO_SOURCE_DIR%\"")
-                        if (copied != 0) { error('Could not copy demo project sources') }
-                    } else {
-                        checkout scm
-                    }
-                }
-            }
-        }
         stage('Build') {
             steps {
-                script {
-                    // The developer's normal build. Here: compile the service and sanity-check the spec.
-                    String check = "-c \"import sys; t=open(sys.argv[1], encoding='utf-8').read(); assert 'openapi' in t or 'swagger' in t\" \"${params.SPEC_FILE}\""
-                    int built = runCommand(
-                        "${systemPython()} -m py_compile vulnerable-api/app.py && ${systemPython()} ${check}",
-                        "${systemPython()} -m py_compile vulnerable-api\\app.py && ${systemPython()} ${check}")
-                    if (built != 0) { error('Build failed') }
-                }
+                // Replace with the project's real build (compile, unit tests, package, deploy to test env).
+                sh 'test -s "$SPEC_FILE" && echo "Build OK; API specification: $SPEC_FILE"'
             }
         }
         stage('API Security Scan') {
             steps {
                 script {
-                    int ready = runCommand(
-                        "${systemPython()} -m venv .scan-venv && .scan-venv/bin/python -m pip install -q --disable-pip-version-check -r scripts/requirements-jenkins.txt",
-                        "${systemPython()} -m venv .scan-venv && .scan-venv\\Scripts\\python.exe -m pip install -q --disable-pip-version-check -r scripts\\requirements-jenkins.txt")
-                    if (ready != 0) { error('Could not prepare the scan client') }
-                    String localHttp = env.ASP_ALLOW_LOCAL_HTTP == 'true' ? '--allow-local-http' : ''
-                    String args = "--platform-url \"${params.PLATFORM_URL}\" --target-url \"${params.TARGET_URL}\" " +
-                                  "--spec-file \"${params.SPEC_FILE}\" --fail-on-severity ${params.FAIL_ON_SEVERITY} " +
-                                  "--output security-results ${localHttp}"
-                    int code
+                    String platform = params.PLATFORM_URL.replaceAll('/+$', '')
+                    if (!platform.startsWith('https://')) {
+                        error('PLATFORM_URL must start with https://')
+                    }
+                    sh 'rm -rf security-results && mkdir security-results'
                     withCredentials([string(credentialsId: 'asp-ci-api-key', variable: 'ASP_API_KEY')]) {
-                        code = runCommand(".scan-venv/bin/python scripts/jenkins_scan.py ${args}",
-                                          ".scan-venv\\Scripts\\python.exe scripts\\jenkins_scan.py ${args}")
+                        // 1. Send the YAML file to the platform.
+                        sh '''
+                            set +x
+                            curl -sS --fail-with-body --retry 3 -H "X-API-Key: $ASP_API_KEY" \
+                              -F "spec_file=@$SPEC_FILE" -F "target_url=$TARGET_URL" \
+                              -F "fail_on_severity=$FAIL_ON_SEVERITY" -F "job_name=$JOB_NAME" \
+                              -F "build_number=$BUILD_NUMBER" -F "build_url=$BUILD_URL" \
+                              "${PLATFORM_URL%/}/api/v1/webhook/jenkins/upload" -o security-results/queued.json
+                        '''
+                        def links = readJSON(file: 'security-results/queued.json').links
+                        // Only send the API key back to the platform itself.
+                        ['status', 'result', 'test_results', 'report_html', 'report_pdf'].each { name ->
+                            if (!(links[name] instanceof String) || !links[name].startsWith(platform + '/')) {
+                                error("Unexpected ${name} link from the platform")
+                            }
+                        }
+                        echo "Scan queued. Dashboard (live): ${links.dashboard}"
+
+                        // 2. Wait for the scan to finish.
+                        withEnv(["STATUS_URL=${links.status}"]) {
+                            timeout(time: 15, unit: 'MINUTES') {
+                                waitUntil(initialRecurrencePeriod: 5000, quiet: true) {
+                                    sh '''
+                                        set +x
+                                        curl -sS --fail-with-body --retry 3 -H "X-API-Key: $ASP_API_KEY" "$STATUS_URL" -o security-results/status.json
+                                    '''
+                                    return readJSON(file: 'security-results/status.json').status in ['completed', 'failed']
+                                }
+                            }
+                        }
+
+                        // 3. Download the result, test results (JUnit) and reports.
+                        withEnv(["RESULT_URL=${links.result}", "JUNIT_URL=${links.test_results}",
+                                 "HTML_URL=${links.report_html}", "PDF_URL=${links.report_pdf}"]) {
+                            sh '''
+                                set +x
+                                get() { curl -sS --fail-with-body --retry 3 -H "X-API-Key: $ASP_API_KEY" "$1" -o "security-results/$2"; }
+                                get "$RESULT_URL" result.json
+                                get "$JUNIT_URL" junit.xml
+                                get "$HTML_URL" report.html
+                                get "$PDF_URL" report.pdf
+                            '''
+                        }
+                        writeFile(file: 'security-results/links.txt',
+                                  text: "Dashboard: ${links.dashboard}\nTest results: ${links.test_results}\nHTML report: ${links.report_html}\n")
                     }
-                    if (fileExists('security-results/links.txt')) {
-                        String links = readFile('security-results/links.txt')
-                        echo links
-                        def dashboard = links.readLines().find { it.startsWith('Dashboard:') }
-                        if (dashboard) { currentBuild.description = dashboard.trim() }
+
+                    def result = readJSON(file: 'security-results/result.json')
+                    def summary = result.results.summary
+                    echo """
+===== API Security Scan =====
+Scan ID:       ${result.scan_id}
+Status:        ${result.status}
+Findings:      ${summary.total_vulnerabilities} (critical ${summary.critical}, high ${summary.high}, medium ${summary.medium}, low ${summary.low})
+Quality gate:  ${result.gate.passed ? 'PASSED' : 'FAILED'} (threshold ${result.gate.threshold}, ${result.gate.blocking_findings} blocking findings)
+${readFile('security-results/links.txt')}============================="""
+                    currentBuild.description = "Dashboard: ${result.links.dashboard}"
+                    if (result.status != 'completed' || !result.results.errors.isEmpty()) {
+                        error('The security scan did not complete cleanly; see the dashboard for errors.')
                     }
-                    if (code == 2) {
-                        unstable('API security quality gate failed. See "API Security Dashboard" and "Test Results".')
-                    } else if (code != 0) {
-                        error('Security scan could not complete; see the console log and API Security Dashboard.')
+                    if (!result.gate.passed) {
+                        unstable('API security quality gate failed: see Test Results and the dashboard.')
                     }
                 }
             }
@@ -101,16 +115,7 @@ pipeline {
     post {
         always {
             junit(testResults: 'security-results/junit.xml', allowEmptyResults: true, skipMarkingBuildUnstable: true)
-            script {
-                if (fileExists('security-results/dashboard.html')) {
-                    publishHTML(target: [
-                        allowMissing: false, alwaysLinkToLastBuild: true, keepAll: true,
-                        reportDir: 'security-results', reportFiles: 'dashboard.html',
-                        reportName: 'API Security Dashboard'
-                    ])
-                }
-            }
-            archiveArtifacts(artifacts: 'security-results/*', allowEmptyArchive: true)
+            archiveArtifacts(artifacts: 'security-results/links.txt,security-results/report.*', allowEmptyArchive: true)
         }
     }
 }

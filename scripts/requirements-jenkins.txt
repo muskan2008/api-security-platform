@@ -1,2 +1,0 @@
-# Jenkins client only; no backend/database dependencies needed on the build agent.
-httpx==0.28.1
