@@ -1,18 +1,29 @@
-// Developer project pipeline with an API security scan stage.
+// Developer project pipeline: Build → Deploy to test → API Security Scan.
 //
-//   Build → API Security Scan: sends the project's OpenAPI YAML to the platform, waits for the scan,
-//   prints the dashboard and test-result URLs and shows the findings in Jenkins "Test Results".
+//   Deploy: builds the project's container image in Azure (az acr build) and rolls it out to its
+//           test environment (Azure Container App), then waits until the new version answers.
+//   API Security Scan: sends the project's OpenAPI YAML to the platform, waits for the scan,
+//           prints the dashboard and test-result URLs and shows the findings in Jenkins "Test Results".
 //
-// Jenkins needs: credential 'asp-ci-api-key' (Secret text, the platform's CI key) and the plugins
-// Pipeline, Git, JUnit, Credentials Binding and Pipeline Utility Steps (for readJSON).
-// Uses only curl on the agent (included in the official Jenkins image).
+// Runs on every push to main (SCM polling). Jenkins needs: credential 'asp-ci-api-key' (Secret text,
+// a project API key), the plugins Pipeline, Git, JUnit, Credentials Binding and Pipeline Utility Steps,
+// and for Deploy the Azure CLI plus a managed identity allowed to deploy (see infra/jenkins).
 pipeline {
     agent any
     options {
         timeout(time: 30, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '20'))
+        disableConcurrentBuilds()
+    }
+    triggers {
+        pollSCM('H/5 * * * *')
     }
     parameters {
+        booleanParam(name: 'DEPLOY', defaultValue: true,
+                     description: 'Build and deploy the project to its test environment before scanning')
+        string(name: 'AZURE_RESOURCE_GROUP', defaultValue: 'aspplatform-rg', description: 'Resource group of the test environment')
+        string(name: 'ACR_NAME', defaultValue: 'aspplatform859b7e', description: 'Azure Container Registry for the image')
+        string(name: 'TARGET_APP', defaultValue: 'vulnerable-api', description: 'Container App running the project')
         string(name: 'PLATFORM_URL', defaultValue: 'https://aspplatform-app.ambitiousdune-c25513ca.centralindia.azurecontainerapps.io',
                description: 'API Security Platform address')
         string(name: 'TARGET_URL', defaultValue: 'http://vulnerable-api',
@@ -28,12 +39,53 @@ pipeline {
         TARGET_URL = "${params.TARGET_URL}"
         SPEC_FILE = "${params.SPEC_FILE}"
         FAIL_ON_SEVERITY = "${params.FAIL_ON_SEVERITY}"
+        AZURE_RESOURCE_GROUP = "${params.AZURE_RESOURCE_GROUP}"
+        ACR_NAME = "${params.ACR_NAME}"
+        TARGET_APP = "${params.TARGET_APP}"
+        AZURE_CONFIG_DIR = "/tmp/az-${env.BUILD_TAG}"
     }
     stages {
         stage('Build') {
             steps {
-                // Replace with the project's real build (compile, unit tests, package, deploy to test env).
+                // Replace with the project's real build (compile, unit tests, package).
                 sh 'test -s "$SPEC_FILE" && echo "Build OK; API specification: $SPEC_FILE"'
+            }
+        }
+        stage('Deploy to test') {
+            when { expression { params.DEPLOY } }
+            steps {
+                sh '''
+                    set -eu
+                    az login --identity --client-id "$AZURE_CLIENT_ID" --output none
+                    # The tag is the content hash of the project folder: unchanged code is not rebuilt or redeployed.
+                    TAG=$(git rev-parse --short=12 HEAD:vulnerable-api)
+                    IMAGE="$ACR_NAME.azurecr.io/asp-vulnerable-api:$TAG"
+                    if az acr manifest show --name "asp-vulnerable-api:$TAG" --registry "$ACR_NAME" --output none 2>/dev/null; then
+                        echo "Image $IMAGE already built"
+                    else
+                        cd vulnerable-api
+                        az acr build --registry "$ACR_NAME" --image "asp-vulnerable-api:$TAG" --file Containerfile \
+                            --build-arg PYTHON_IMAGE=mcr.microsoft.com/azurelinux/base/python:3.12 --output none .
+                        cd ..
+                    fi
+                    CURRENT=$(az containerapp show -g "$AZURE_RESOURCE_GROUP" -n "$TARGET_APP" --query "properties.template.containers[0].image" -o tsv)
+                    if [ "$CURRENT" = "$IMAGE" ]; then
+                        echo "$TARGET_APP already runs $IMAGE"
+                    else
+                        echo "Deploying $IMAGE (was $CURRENT)"
+                        az containerapp update -g "$AZURE_RESOURCE_GROUP" -n "$TARGET_APP" --image "$IMAGE" --output none
+                    fi
+                    # Wait until the new revision is ready and the API answers.
+                    for i in $(seq 1 60); do
+                        STATE=$(az containerapp show -g "$AZURE_RESOURCE_GROUP" -n "$TARGET_APP" \
+                            --query "[properties.latestRevisionName, properties.latestReadyRevisionName]" -o tsv | sort -u | wc -l)
+                        if [ "$STATE" = "1" ] && curl -fsS -o /dev/null "$TARGET_URL/openapi.yaml"; then
+                            echo "Deployed: $TARGET_URL runs $IMAGE"; exit 0
+                        fi
+                        sleep 10
+                    done
+                    echo "New version did not become ready in time" >&2; exit 1
+                '''
             }
         }
         stage('API Security Scan') {
@@ -116,6 +168,7 @@ ${readFile('security-results/links.txt')}============================="""
         always {
             junit(testResults: 'security-results/junit.xml', allowEmptyResults: true, skipMarkingBuildUnstable: true)
             archiveArtifacts(artifacts: 'security-results/links.txt,security-results/report.*', allowEmptyArchive: true)
+            sh 'rm -rf "$AZURE_CONFIG_DIR"'
         }
     }
 }

@@ -10,16 +10,30 @@ terraform {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.0" }
     random  = { source = "hashicorp/random", version = "~> 3.6" }
   }
+  # Shared state (created by infra/jenkins) so Jenkins and local runs deploy the same resources.
+  backend "azurerm" {
+    storage_account_name = "aspjenkins859b7e"
+    container_name       = "tfstate"
+    key                  = "platform.tfstate"
+    use_azuread_auth     = true
+  }
 }
 
 provider "azurerm" {
-  subscription_id                = var.subscription_id
-  resource_providers_to_register = ["Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.DBforPostgreSQL"]
+  subscription_id = var.subscription_id
+  # Jenkins' identity has no subscription-wide rights, so it skips registration (already done once).
+  resource_provider_registrations = var.register_resource_providers ? "core" : "none"
+  resource_providers_to_register  = var.register_resource_providers ? ["Microsoft.App", "Microsoft.ContainerRegistry", "Microsoft.DBforPostgreSQL"] : []
   features {}
 }
 
 variable "subscription_id" {
   type = string
+}
+
+variable "register_resource_providers" {
+  type    = bool
+  default = true
 }
 
 variable "location" {
@@ -130,8 +144,9 @@ resource "azurerm_container_registry" "acr" {
 
 # Azure builds the images from this repository (no Docker/Podman needed locally).
 resource "terraform_data" "build" {
-  for_each         = local.build_args
-  triggers_replace = local.images[each.key]
+  for_each = local.build_args
+  # After the first deployment the developer-project pipeline (Jenkinsfile, Deploy stage) owns the vulnerable-api image.
+  triggers_replace = each.key == "vuln" ? "initial" : local.images[each.key]
 
   provisioner "local-exec" {
     # Run inside the image's folder so its Containerfile and .dockerignore are used.
@@ -335,6 +350,11 @@ resource "azurerm_container_app" "vulnerable_api" {
       percentage      = 100
     }
   }
+
+  lifecycle {
+    # Deployed by the Jenkins pipeline of the developer project; Terraform only sets the initial image.
+    ignore_changes = [template[0].container[0].image]
+  }
 }
 
 # ---------------------------------------------------------------- outputs
@@ -360,4 +380,9 @@ output "jenkins_api_key" {
 output "scan_target_url" {
   description = "TARGET_URL for the Jenkins job (the sample developer project)."
   value       = "http://vulnerable-api"
+}
+
+output "registry_name" {
+  description = "ACR_NAME for the Jenkins job's Deploy stage."
+  value       = azurerm_container_registry.acr.name
 }

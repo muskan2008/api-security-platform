@@ -1,0 +1,96 @@
+// Platform delivery pipeline (Jenkins job "platform-deploy"): Test → Plan → Deploy → Smoke test.
+//
+// Runs on every push to main (SCM polling). Jenkins signs in to Azure with its managed identity
+// (infra/jenkins grants it the platform resource group and the shared Terraform state), runs the
+// backend tests, then `terraform apply` for infra/platform: changed code is rebuilt in Azure (az acr build)
+// and rolled out, and the API applies database migrations when it starts.
+pipeline {
+    agent any
+    options {
+        timeout(time: 60, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '30'))
+        disableConcurrentBuilds()
+    }
+    triggers {
+        pollSCM('H/5 * * * *')
+    }
+    parameters {
+        booleanParam(name: 'RUN_TESTS', defaultValue: true, description: 'Run the backend test suite before deploying')
+        booleanParam(name: 'APPLY', defaultValue: true, description: 'Apply the plan (untick to only see what would change)')
+    }
+    environment {
+        // Per-build tool state on the container's local disk (JENKINS_HOME is a network share).
+        AZURE_CONFIG_DIR = "/tmp/az-${env.BUILD_TAG}"
+        TF_DATA_DIR = "/tmp/tf-${env.BUILD_TAG}"
+        TF_PLUGIN_CACHE_DIR = '/tmp/terraform-plugin-cache'
+        VENV = "/tmp/venv-${env.BUILD_TAG}"
+        TF_IN_AUTOMATION = '1'
+        TF_INPUT = '0'
+        TF_VAR_register_resource_providers = 'false'
+        PYTHONDONTWRITEBYTECODE = '1'
+    }
+    stages {
+        stage('Test') {
+            when { expression { params.RUN_TESTS } }
+            steps {
+                sh '''
+                    set -eu
+                    python3 -m venv "$VENV"
+                    "$VENV/bin/pip" install --quiet --disable-pip-version-check -r backend/requirements-dev.txt
+                    cd backend
+                    "$VENV/bin/python" -m pytest -q -p no:warnings --junitxml=../test-results.xml
+                '''
+            }
+            post {
+                always { junit(testResults: 'test-results.xml', allowEmptyResults: true) }
+            }
+        }
+        stage('Plan') {
+            steps {
+                sh '''
+                    set -eu
+                    mkdir -p "$TF_PLUGIN_CACHE_DIR"
+                    az login --identity --client-id "$AZURE_CLIENT_ID" --output none
+                    export TF_VAR_subscription_id=$(az account show --query id -o tsv)
+                    cd infra/platform
+                    terraform init -no-color
+                    terraform plan -no-color -out=tfplan
+                    terraform show -no-color tfplan > ../../terraform-plan.txt
+                '''
+                archiveArtifacts(artifacts: 'terraform-plan.txt')
+            }
+        }
+        stage('Deploy') {
+            when { expression { params.APPLY } }
+            steps {
+                sh '''
+                    set -eu
+                    cd infra/platform
+                    terraform apply -no-color tfplan
+                    terraform output -raw dashboard_url > ../../dashboard-url.txt
+                '''
+            }
+        }
+        stage('Smoke test') {
+            when { expression { params.APPLY } }
+            steps {
+                sh '''
+                    set -eu
+                    URL=$(cat dashboard-url.txt)
+                    for i in $(seq 1 30); do
+                        if curl -fsS "$URL/api/v1/ready" && curl -fsS -o /dev/null "$URL/"; then
+                            echo; echo "Platform is up: $URL"; exit 0
+                        fi
+                        sleep 10
+                    done
+                    echo "Platform did not become ready" >&2; exit 1
+                '''
+            }
+        }
+    }
+    post {
+        always {
+            sh 'rm -rf "$AZURE_CONFIG_DIR" "$TF_DATA_DIR" "$VENV" infra/platform/tfplan'
+        }
+    }
+}

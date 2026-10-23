@@ -1,0 +1,25 @@
+# Jenkins with the tools its pipelines need to deploy to Azure: Azure CLI, Terraform, Python 3.
+# Built in Azure by ../main.tf (az acr build); no local Docker/Podman required.
+ARG JENKINS_IMAGE=docker.io/jenkins/jenkins:2.580.1-lts-jdk21
+FROM ${JENKINS_IMAGE}
+
+ARG TERRAFORM_VERSION=1.13.5
+
+USER root
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl unzip python3 python3-venv \
+ && rm -rf /var/lib/apt/lists/* \
+ # Azure CLI in its own virtual environment (works on any Debian release of the Jenkins image)
+ && python3 -m venv /opt/azure-cli \
+ && /opt/azure-cli/bin/pip install --no-cache-dir --quiet azure-cli \
+ && ln -s /opt/azure-cli/bin/az /usr/local/bin/az \
+ # Terraform, verified against HashiCorp's published checksums
+ && cd /tmp \
+ && curl -fsSLO "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" \
+ && curl -fsSLO "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_SHA256SUMS" \
+ && grep "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" "terraform_${TERRAFORM_VERSION}_SHA256SUMS" | sha256sum -c - \
+ && unzip -q "terraform_${TERRAFORM_VERSION}_linux_amd64.zip" -d /usr/local/bin \
+ && rm -f terraform_* \
+ && az version -o none && terraform version
+
+USER jenkins

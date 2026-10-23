@@ -1,5 +1,7 @@
-# Jenkins on Azure Container Apps — official Jenkins image, HTTPS URL from Azure, Jenkins login required,
-# Jenkins data kept on an Azure file share.  Usage:  terraform init  &&  terraform apply
+# Jenkins on Azure Container Apps — Jenkins image with Azure CLI + Terraform (./image/Containerfile), HTTPS URL
+# from Azure, Jenkins login required, Jenkins data kept on an Azure file share. Jenkins signs in to Azure
+# with its managed identity to deploy infra/platform and the developer project.
+# Usage:  terraform init  &&  terraform apply   (apply infra/platform before the first apply that grants rights)
 terraform {
   required_version = ">= 1.9"
   required_providers {
@@ -10,7 +12,7 @@ terraform {
 provider "azurerm" {
   subscription_id = var.subscription_id
   # New subscriptions are not registered for Container Apps by default.
-  resource_providers_to_register = ["Microsoft.App"]
+  resource_providers_to_register = ["Microsoft.App", "Microsoft.ContainerRegistry"]
   features {}
 }
 
@@ -41,6 +43,23 @@ variable "allowed_ip_ranges" {
   default     = []
 }
 
+variable "platform_resource_group" {
+  description = "Resource group of the platform (infra/platform) that Jenkins deploys. Apply infra/platform once before granting."
+  type        = string
+  default     = "aspplatform-rg"
+}
+
+data "azurerm_client_config" "current" {}
+
+data "azurerm_resource_group" "platform" {
+  name = var.platform_resource_group
+}
+
+locals {
+  # The image tag follows the Containerfile, so changing it rebuilds Jenkins.
+  jenkins_image = "${azurerm_container_registry.jenkins.login_server}/jenkins:${substr(filesha1("${path.module}/image/Containerfile"), 0, 12)}"
+}
+
 resource "azurerm_resource_group" "jenkins" {
   name     = "${var.name}-rg"
   location = var.location
@@ -60,6 +79,31 @@ resource "azurerm_storage_share" "jenkins_home" {
   name               = "jenkins-home"
   storage_account_id = azurerm_storage_account.jenkins.id
   quota              = 50
+}
+
+# Terraform state of infra/platform, shared by Jenkins and local runs (Azure AD auth, no keys).
+resource "azurerm_storage_container" "tfstate" {
+  name                  = "tfstate"
+  storage_account_id    = azurerm_storage_account.jenkins.id
+  container_access_type = "private"
+}
+
+# Custom Jenkins image (Jenkins + Azure CLI + Terraform), built in Azure.
+resource "azurerm_container_registry" "jenkins" {
+  name                = "${var.name}acr${substr(md5(var.subscription_id), 0, 6)}"
+  resource_group_name = azurerm_resource_group.jenkins.name
+  location            = var.location
+  sku                 = "Basic"
+  admin_enabled       = true
+}
+
+resource "terraform_data" "jenkins_image" {
+  triggers_replace = local.jenkins_image
+
+  provisioner "local-exec" {
+    working_dir = "${path.module}/image"
+    command     = "az acr build --registry ${azurerm_container_registry.jenkins.name} --image ${split("/", local.jenkins_image)[1]} --file Containerfile --no-logs -o none ."
+  }
 }
 
 resource "azurerm_container_app_environment" "jenkins" {
@@ -83,12 +127,37 @@ resource "azurerm_container_app_environment_storage" "jenkins_home" {
   access_mode                  = "ReadWrite"
 }
 
+# Identity of the Jenkins pipelines in Azure.
+resource "azurerm_user_assigned_identity" "jenkins" {
+  name                = "${var.name}-identity"
+  resource_group_name = azurerm_resource_group.jenkins.name
+  location            = var.location
+}
+
 resource "azurerm_container_app" "jenkins" {
   name                         = "${var.name}-app"
   resource_group_name          = azurerm_resource_group.jenkins.name
   container_app_environment_id = azurerm_container_app_environment.jenkins.id
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
+  depends_on                   = [terraform_data.jenkins_image]
+
+  # Pipelines sign in to Azure as this identity (az login --identity); no stored cloud secrets.
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [azurerm_user_assigned_identity.jenkins.id]
+  }
+
+  registry {
+    server               = azurerm_container_registry.jenkins.login_server
+    username             = azurerm_container_registry.jenkins.admin_username
+    password_secret_name = "registry-password"
+  }
+
+  secret {
+    name  = "registry-password"
+    value = azurerm_container_registry.jenkins.admin_password
+  }
 
   template {
     min_replicas = 1 # Jenkins must keep running
@@ -96,9 +165,13 @@ resource "azurerm_container_app" "jenkins" {
 
     container {
       name   = "jenkins"
-      image  = "docker.io/jenkins/jenkins:lts-jdk21"
+      image  = local.jenkins_image
       cpu    = 2
       memory = "4Gi"
+      env {
+        name  = "AZURE_CLIENT_ID" # az login --identity --client-id "$AZURE_CLIENT_ID"
+        value = azurerm_user_assigned_identity.jenkins.client_id
+      }
       volume_mounts {
         name = "jenkins-home"
         path = "/var/jenkins_home"
@@ -106,9 +179,9 @@ resource "azurerm_container_app" "jenkins" {
     }
 
     volume {
-      name          = "jenkins-home"
-      storage_type  = "AzureFile"
-      storage_name  = azurerm_container_app_environment_storage.jenkins_home.name
+      name         = "jenkins-home"
+      storage_type = "AzureFile"
+      storage_name = azurerm_container_app_environment_storage.jenkins_home.name
       # Owner-only and executable: Jenkins/git run helper scripts from JENKINS_HOME, and ssh rejects
       # private-key files readable by group/others (SMB shares ignore chmod, so the mount sets the mode).
       mount_options = "uid=1000,gid=1000,dir_mode=0700,file_mode=0700,mfsymlinks,nobrl"
@@ -136,6 +209,37 @@ resource "azurerm_container_app" "jenkins" {
 
 output "jenkins_url" {
   value = "https://${azurerm_container_app.jenkins.ingress[0].fqdn}"
+}
+
+# ---------------------------------------------------------------- deploy permissions (least privilege)
+# Deploy the platform and the developer project (build images, update container apps, database).
+resource "azurerm_role_assignment" "jenkins_platform" {
+  scope                = data.azurerm_resource_group.platform.id
+  role_definition_name = "Contributor"
+  principal_id         = azurerm_user_assigned_identity.jenkins.principal_id
+}
+
+# Platform apps run in this environment; creating/updating them needs access to it.
+resource "azurerm_role_assignment" "jenkins_environment" {
+  scope                = azurerm_container_app_environment.jenkins.id
+  role_definition_name = "Contributor"
+  principal_id         = azurerm_user_assigned_identity.jenkins.principal_id
+}
+
+# Read/write the platform's Terraform state: Jenkins and whoever runs this configuration.
+resource "azurerm_role_assignment" "tfstate" {
+  for_each = {
+    jenkins = azurerm_user_assigned_identity.jenkins.principal_id
+    admin   = data.azurerm_client_config.current.object_id
+  }
+  scope                = azurerm_storage_container.tfstate.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = each.value
+}
+
+output "terraform_state" {
+  description = "Backend used by infra/platform."
+  value       = "storage account ${azurerm_storage_account.jenkins.name}, container ${azurerm_storage_container.tfstate.name}"
 }
 
 output "initial_admin_password_location" {
