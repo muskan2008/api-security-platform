@@ -29,3 +29,6 @@ jenkins-initial-admin-password.txt
 *.pdf
 .terraform.lock.hcl.bak
 
+github-deploy-key
+github-deploy-key.pub
+jenkins-credentials.txt
