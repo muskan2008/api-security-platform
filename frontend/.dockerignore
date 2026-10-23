@@ -9,3 +9,6 @@ backend/reports
 benchmarks/results
 frontend/build
 *.pdf
+node_modules
+build
+__pycache__
