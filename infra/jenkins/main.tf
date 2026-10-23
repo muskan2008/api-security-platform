@@ -109,7 +109,8 @@ resource "azurerm_container_app" "jenkins" {
       name          = "jenkins-home"
       storage_type  = "AzureFile"
       storage_name  = azurerm_container_app_environment_storage.jenkins_home.name
-      mount_options = "uid=1000,gid=1000,dir_mode=0750,file_mode=0640,mfsymlinks,nobrl"
+      # file_mode must allow execute: Jenkins/git run helper scripts from JENKINS_HOME (e.g. the git SSH wrapper).
+      mount_options = "uid=1000,gid=1000,dir_mode=0750,file_mode=0750,mfsymlinks,nobrl"
     }
   }
 
