@@ -1,0 +1,24 @@
+# React frontend image (Podman / OCI): multi-stage build served by nginx.
+# Base images are configurable, e.g. for MCR:
+#   --build-arg NODE_IMAGE=mcr.microsoft.com/azurelinux/base/nodejs:20
+#   --build-arg NGINX_IMAGE=mcr.microsoft.com/azurelinux/base/nginx:1
+ARG NODE_IMAGE=docker.io/library/node:20-alpine
+ARG NGINX_IMAGE=docker.io/library/nginx:1.27-alpine
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY public ./public
+COPY src ./src
+# Relative API base: requests are proxied by nginx to the backend container
+ENV REACT_APP_API_BASE=/api/v1
+RUN npm run build
+
+FROM ${NGINX_IMAGE}
+COPY --from=build /app/build /usr/share/nginx/html
+COPY nginx.conf /etc/nginx/nginx.conf
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+    CMD curl -fsS http://127.0.0.1/ >/dev/null 2>&1 || wget -q -O /dev/null http://127.0.0.1/ || exit 1
+CMD ["nginx", "-g", "daemon off;"]

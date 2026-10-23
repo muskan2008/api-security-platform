@@ -1,0 +1,112 @@
+# API Security Testing Platform - Podman Compose
+# BITS Pilani MTech Dissertation Project - Muskan Sabharwal (2024TM93561)
+#
+# Usage (see README "Running with Podman"):
+#   copy .env.example .env          # then edit secrets
+#   podman compose up -d --build    # or: podman-compose up -d --build
+#   podman compose ps
+#   podman compose down
+#
+# Ports are bound to 127.0.0.1 by default (BIND_ADDRESS in .env).
+
+name: api-security-platform
+
+# podman-compose: run services as plain containers on a shared network instead of one pod
+# (avoids pod-cgroup start failures on some Podman machines; ignored by other compose tools)
+x-podman:
+  in_pod: false
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Containerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-docker.io/library/python:3.12-slim}
+    image: localhost/api-security-platform:latest
+    container_name: asp-api
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8000:8000"
+    environment:
+      APP_ENV: production
+      HARDENED_DEPLOYMENT: "false"  # demonstration profile, never use for live deployment
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-asp}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-api_security}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY in .env}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      ALLOWED_TARGET_HOSTS: ${ALLOWED_TARGET_HOSTS:-vulnerable-api,localhost,127.0.0.1,host.containers.internal}
+      SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-}
+      SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-}
+      CI_API_KEYS: ${CI_API_KEYS:-}
+      CI_SCAN_OWNER_EMAIL: ${CI_SCAN_OWNER_EMAIL:-}
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-}
+      GITLAB_WEBHOOK_TOKEN: ${GITLAB_WEBHOOK_TOKEN:-}
+      DEFAULT_SCAN_TARGET_URL: ${DEFAULT_SCAN_TARGET_URL:-http://vulnerable-api:8001}
+      DEFAULT_SCAN_SPEC_URL: ${DEFAULT_SCAN_SPEC_URL:-http://vulnerable-api:8001/openapi.yaml}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+      SCAN_VERIFY_TLS: ${SCAN_VERIFY_TLS:-true}
+    volumes:
+      - reports:/app/reports
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  db:
+    image: ${POSTGRES_IMAGE:-docker.io/library/postgres:16-alpine}
+    container_name: asp-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-asp}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-api_security}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-asp} -d ${POSTGRES_DB:-api_security}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  # Intentionally vulnerable demo target - reachable from the api container as http://vulnerable-api:8001
+  vulnerable-api:
+    build:
+      context: ./vulnerable-api
+      dockerfile: Containerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-docker.io/library/python:3.12-slim}
+    image: localhost/asp-vulnerable-api:latest
+    container_name: asp-vulnerable-api
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:8001:8001"
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Containerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-docker.io/library/node:20-alpine}
+        NGINX_IMAGE: ${NGINX_IMAGE:-docker.io/library/nginx:1.27-alpine}
+    image: localhost/asp-frontend:latest
+    container_name: asp-frontend
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:3000:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/ >/dev/null 2>&1 || wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  reports:

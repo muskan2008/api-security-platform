@@ -1,0 +1,327 @@
+openapi: 3.0.3
+info:
+  title: Vulnerable Test API
+  description: |
+    ⚠️ INTENTIONALLY VULNERABLE API FOR SECURITY TESTING
+
+    This API contains security vulnerabilities for demonstrating the
+    API Security Testing Platform capabilities.
+  version: 1.0.0
+  contact:
+    name: Security Testing Demo
+servers:
+  - url: http://localhost:8001
+    description: Local development server
+
+paths:
+  /api/auth/login:
+    post:
+      summary: User login
+      description: Authenticate user and return token
+      operationId: login
+      tags:
+        - Authentication
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - username
+                - password
+              properties:
+                username:
+                  type: string
+                  example: admin
+                password:
+                  type: string
+                  example: admin123
+      responses:
+        '200':
+          description: Login successful
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  token:
+                    type: string
+                  user_id:
+                    type: integer
+                  role:
+                    type: string
+        '401':
+          description: Invalid credentials
+
+  /api/users:
+    get:
+      summary: List all users
+      description: Get list of all users
+      operationId: listUsers
+      tags:
+        - Users
+      responses:
+        '200':
+          description: List of users
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+
+  /api/users/{user_id}:
+    get:
+      summary: Get user by ID
+      description: Retrieve user details by user ID
+      operationId: getUser
+      tags:
+        - Users
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: User ID
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: Bearer token
+      responses:
+        '200':
+          description: User details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserDetail'
+        '404':
+          description: User not found
+
+  /api/orders/{order_id}:
+    get:
+      summary: Get order by ID
+      description: Retrieve order details by order ID
+      operationId: getOrder
+      tags:
+        - Orders
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: Order ID
+        - name: Authorization
+          in: header
+          required: false
+          schema:
+            type: string
+          description: Bearer token
+      responses:
+        '200':
+          description: Order details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        '404':
+          description: Order not found
+
+  /api/search:
+    post:
+      summary: Search users
+      description: Search for users by query
+      operationId: searchUsers
+      tags:
+        - Users
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - query
+              properties:
+                query:
+                  type: string
+                  description: Search query
+      responses:
+        '200':
+          description: Search results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  results:
+                    type: array
+                    items:
+                      type: object
+
+  /api/status:
+    get:
+      summary: API status
+      description: Check API health status
+      operationId: getStatus
+      tags:
+        - Health
+      responses:
+        '200':
+          description: Status response
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                  timestamp:
+                    type: string
+
+  /api/debug:
+    get:
+      summary: Debug information
+      description: Get debug information (should not be exposed)
+      operationId: getDebug
+      tags:
+        - Debug
+      responses:
+        '200':
+          description: Debug info
+          content:
+            application/json:
+              schema:
+                type: object
+
+  /api/admin/users:
+    get:
+      summary: Admin - List users
+      description: Admin endpoint to list all users with sensitive data
+      operationId: adminListUsers
+      tags:
+        - Admin
+      parameters:
+        - name: X-Admin-Token
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Admin authentication token
+      responses:
+        '200':
+          description: Admin user list
+        '403':
+          description: Forbidden
+
+  /api/secure/orders/{order_id}:
+    get:
+      summary: Get own order (secure control endpoint)
+      description: Correctly secured endpoint (authentication, ownership check, rate limiting, minimal data). Used as a negative control.
+      operationId: secureGetOrder
+      tags:
+        - Orders
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Order (only if owned by caller)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                  product:
+                    type: string
+                  status:
+                    type: string
+        '401':
+          description: Authentication required
+        '404':
+          description: Order not found or not owned by caller
+        '429':
+          description: Rate limit exceeded
+
+components:
+  schemas:
+    User:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        role:
+          type: string
+
+    UserDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+        username:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+        ssn:
+          type: string
+        credit_card:
+          type: string
+        role:
+          type: string
+        salary:
+          type: number
+
+    Order:
+      type: object
+      properties:
+        id:
+          type: integer
+        user_id:
+          type: integer
+        product:
+          type: string
+        amount:
+          type: number
+        status:
+          type: string
+
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+tags:
+  - name: Authentication
+    description: Authentication endpoints
+  - name: Users
+    description: User management endpoints
+  - name: Orders
+    description: Order management endpoints
+  - name: Health
+    description: Health check endpoints
+  - name: Admin
+    description: Admin-only endpoints
+  - name: Debug
+    description: Debug endpoints (should not be exposed)

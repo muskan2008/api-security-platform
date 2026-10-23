@@ -1,0 +1,141 @@
+# Jenkins on Azure Container Apps — official Jenkins image, HTTPS URL from Azure, Jenkins login required,
+# Jenkins data kept on an Azure file share.  Usage:  terraform init  &&  terraform apply
+terraform {
+  required_version = ">= 1.9"
+  required_providers {
+    azurerm = { source = "hashicorp/azurerm", version = "~> 4.0" }
+  }
+}
+
+provider "azurerm" {
+  subscription_id = var.subscription_id
+  # New subscriptions are not registered for Container Apps by default.
+  resource_providers_to_register = ["Microsoft.App"]
+  features {}
+}
+
+variable "subscription_id" {
+  description = "Azure subscription to deploy into."
+  type        = string
+}
+
+variable "location" {
+  description = "Azure region, e.g. centralindia, eastus."
+  type        = string
+  default     = "centralindia"
+}
+
+variable "name" {
+  description = "Name prefix for the resources (lowercase letters and digits)."
+  type        = string
+  default     = "aspjenkins"
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9]{2,15}$", var.name))
+    error_message = "Use 3-16 lowercase letters/digits, starting with a letter."
+  }
+}
+
+variable "allowed_ip_ranges" {
+  description = "Optional IP ranges (CIDR, e.g. 203.0.113.0/24) allowed to open Jenkins. Empty = reachable from anywhere, protected by Jenkins login."
+  type        = list(string)
+  default     = []
+}
+
+resource "azurerm_resource_group" "jenkins" {
+  name     = "${var.name}-rg"
+  location = var.location
+}
+
+# Persistent JENKINS_HOME (jobs, plugins, users, build history).
+resource "azurerm_storage_account" "jenkins" {
+  name                     = "${var.name}${substr(md5(var.subscription_id), 0, 6)}"
+  resource_group_name      = azurerm_resource_group.jenkins.name
+  location                 = var.location
+  account_tier             = "Standard"
+  account_replication_type = "LRS"
+  min_tls_version          = "TLS1_2"
+}
+
+resource "azurerm_storage_share" "jenkins_home" {
+  name               = "jenkins-home"
+  storage_account_id = azurerm_storage_account.jenkins.id
+  quota              = 50
+}
+
+resource "azurerm_container_app_environment" "jenkins" {
+  name                = "${var.name}-env"
+  location            = var.location
+  resource_group_name = azurerm_resource_group.jenkins.name
+
+  # Azure adds this default profile; declaring it keeps Terraform from trying to remove it.
+  workload_profile {
+    name                  = "Consumption"
+    workload_profile_type = "Consumption"
+  }
+}
+
+resource "azurerm_container_app_environment_storage" "jenkins_home" {
+  name                         = "jenkins-home"
+  container_app_environment_id = azurerm_container_app_environment.jenkins.id
+  account_name                 = azurerm_storage_account.jenkins.name
+  access_key                   = azurerm_storage_account.jenkins.primary_access_key
+  share_name                   = azurerm_storage_share.jenkins_home.name
+  access_mode                  = "ReadWrite"
+}
+
+resource "azurerm_container_app" "jenkins" {
+  name                         = "${var.name}-app"
+  resource_group_name          = azurerm_resource_group.jenkins.name
+  container_app_environment_id = azurerm_container_app_environment.jenkins.id
+  revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
+
+  template {
+    min_replicas = 1 # Jenkins must keep running
+    max_replicas = 1 # and must never run twice on the same JENKINS_HOME
+
+    container {
+      name   = "jenkins"
+      image  = "docker.io/jenkins/jenkins:lts-jdk21"
+      cpu    = 2
+      memory = "4Gi"
+      volume_mounts {
+        name = "jenkins-home"
+        path = "/var/jenkins_home"
+      }
+    }
+
+    volume {
+      name          = "jenkins-home"
+      storage_type  = "AzureFile"
+      storage_name  = azurerm_container_app_environment_storage.jenkins_home.name
+      mount_options = "uid=1000,gid=1000,dir_mode=0750,file_mode=0640,mfsymlinks,nobrl"
+    }
+  }
+
+  ingress {
+    external_enabled = true
+    target_port      = 8080
+    transport        = "http"
+    traffic_weight {
+      latest_revision = true
+      percentage      = 100
+    }
+    dynamic "ip_security_restriction" {
+      for_each = var.allowed_ip_ranges
+      content {
+        name             = "allowed-${ip_security_restriction.key}"
+        action           = "Allow"
+        ip_address_range = ip_security_restriction.value
+      }
+    }
+  }
+}
+
+output "jenkins_url" {
+  value = "https://${azurerm_container_app.jenkins.ingress[0].fqdn}"
+}
+
+output "initial_admin_password_location" {
+  value = "Azure Portal > Storage account ${azurerm_storage_account.jenkins.name} > File shares > jenkins-home > secrets > initialAdminPassword (download and open)"
+}

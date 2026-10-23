@@ -1,0 +1,193 @@
+import React from 'react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import App from './App';
+import { auth, history, scans, setToken } from './services/api';
+
+jest.mock('@mui/icons-material', () => Object.fromEntries([
+  'Assessment', 'BugReport', 'CloudUpload', 'History', 'Logout', 'Security',
+  'CheckCircle', 'Error', 'Info', 'Warning', 'CompareArrows', 'Refresh',
+  'ExpandMore', 'PlayArrow', 'Download', 'Delete',
+].map((name) => [name, () => null])));
+
+jest.mock('./services/api', () => {
+  const actual = jest.requireActual('./services/api');
+  return {
+    ...actual,
+    auth: { config: jest.fn(), login: jest.fn(), register: jest.fn(), me: jest.fn(), logout: jest.fn(), changePassword: jest.fn() },
+    scans: { list: jest.fn(), get: jest.fn(), create: jest.fn(), remove: jest.fn(), downloadReport: jest.fn() },
+    history: { list: jest.fn(), trends: jest.fn(), stats: jest.fn(), compare: jest.fn() },
+  };
+});
+
+const USER = { id: 1, email: 'tester@example.com' };
+const SCAN = {
+  scan_id: 'abc123',
+  status: 'completed',
+  target_url: 'http://localhost:8001',
+  source: 'web',
+  created_at: '2026-10-21T10:00:00',
+  total_endpoints: 9,
+  total_tests: 290,
+  total_vulnerabilities: 1,
+  critical_count: 1,
+  high_count: 0,
+};
+
+// CRA enables `resetMocks`, so implementations are (re)defined before every test
+beforeEach(() => {
+  auth.config.mockResolvedValue({ registration_enabled: true });
+  auth.login.mockResolvedValue(USER);
+  auth.register.mockResolvedValue(USER);
+  auth.logout.mockResolvedValue(undefined);
+  auth.changePassword.mockResolvedValue(USER);
+  auth.me.mockResolvedValue(USER);
+  scans.list.mockResolvedValue([SCAN]);
+  scans.get.mockResolvedValue({
+    ...SCAN,
+    results: {
+      summary: { critical: 1, high: 0, medium: 0, low: 0 },
+      errors: [],
+      vulnerabilities: [
+        {
+          severity: 'critical',
+          title: "SQL Injection in 'query'",
+          endpoint: 'POST /api/search',
+          owasp_category: 'API8:2023 Security Misconfiguration',
+          confidence: 'high',
+          remediation: 'Use parameterized queries',
+          description: 'desc',
+          evidence: { payload: "' OR '1'='1" },
+        },
+      ],
+    },
+  });
+  scans.downloadReport.mockResolvedValue(undefined);
+  history.list.mockResolvedValue([]);
+  history.trends.mockResolvedValue({ trends: [] });
+  history.stats.mockResolvedValue(null);
+});
+
+afterEach(() => setToken(null));
+
+test('shows login when unauthenticated and signs in', async () => {
+  render(<App />);
+  fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'tester@example.com' } });
+  fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'Passw0rd!' } });
+  fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+  await waitFor(() => expect(screen.getByText('tester@example.com')).toBeInTheDocument());
+  expect(auth.login).toHaveBeenCalledWith('tester@example.com', 'Passw0rd!');
+  expect(screen.getByText(/start new security scan/i)).toBeInTheDocument();
+  expect(screen.getByLabelText(/identity b/i)).toBeInTheDocument();
+});
+
+test('lists scans, downloads PDF and renders results', async () => {
+  setToken('token');
+  render(<App />);
+  const scansTab = await screen.findByText(/scans \(1\)/i);
+  fireEvent.click(scansTab);
+  expect(await screen.findByText('Scan #abc123')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'PDF' }));
+  expect(scans.downloadReport).toHaveBeenCalledWith('abc123', 'pdf');
+  fireEvent.click(screen.getByRole('button', { name: /view details/i }));
+  expect(await screen.findByText("SQL Injection in 'query'")).toBeInTheDocument();
+});
+
+test('dashboard link from Jenkins (?scan=<id>) opens that scan after login and cleans the URL', async () => {
+  window.history.pushState(null, '', '/?scan=8c5fe58fc07a');
+  render(<App />);
+  fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'tester@example.com' } });
+  fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'Passw0rd!' } });
+  fireEvent.click(screen.getByRole('button', { name: /sign in/i }));
+  expect(await screen.findByText("SQL Injection in 'query'")).toBeInTheDocument();
+  expect(scans.get).toHaveBeenCalledWith('8c5fe58fc07a');
+  expect(window.location.search).toBe('');
+});
+
+test('malformed scan deep links are ignored', async () => {
+  window.history.pushState(null, '', '/?scan=../../admin');
+  setToken('token');
+  render(<App />);
+  expect(await screen.findByText(/start new security scan/i)).toBeInTheDocument();
+  expect(scans.get).not.toHaveBeenCalled();
+  window.history.pushState(null, '', '/');
+});
+
+test('hides registration when public registration is disabled', async () => {
+  auth.config.mockResolvedValue({ registration_enabled: false });
+  render(<App />);
+  await waitFor(() => expect(auth.config).toHaveBeenCalled());
+  expect(screen.queryByRole('tab', { name: 'Register' })).not.toBeInTheDocument();
+  expect(screen.getByText(/contact your administrator/i)).toBeInTheDocument();
+});
+
+test('registration follows the server capability', async () => {
+  render(<App />);
+  fireEvent.click(await screen.findByRole('tab', { name: 'Register' }));
+  fireEvent.change(screen.getByLabelText(/full name/i), { target: { value: 'New User' } });
+  fireEvent.change(screen.getByLabelText(/email/i), { target: { value: 'new@example.com' } });
+  fireEvent.change(screen.getByLabelText(/password/i), { target: { value: 'Passw0rd!' } });
+  fireEvent.click(screen.getByRole('button', { name: /create account/i }));
+  await waitFor(() => expect(auth.register).toHaveBeenCalledWith({
+    email: 'new@example.com', password: 'Passw0rd!', full_name: 'New User',
+  }));
+});
+
+test('logout waits for server revocation before leaving the authenticated screen', async () => {
+  let revoke;
+  auth.logout.mockImplementation(() => new Promise((resolve) => { revoke = resolve; }));
+  setToken('token');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: /logout/i }));
+  expect(screen.getByText(USER.email)).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /logout/i })).toBeDisabled();
+  revoke();
+  expect(await screen.findByRole('button', { name: /sign in/i })).toBeInTheDocument();
+});
+
+test('failed logout reports the error and preserves the authenticated screen', async () => {
+  auth.logout.mockRejectedValue(new Error('Revocation unavailable'));
+  setToken('token');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: /logout/i }));
+  expect(await screen.findByText('Revocation unavailable')).toBeInTheDocument();
+  expect(screen.getByText(USER.email)).toBeInTheDocument();
+});
+
+const fillPasswordDialog = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: /change password/i }));
+  fireEvent.change(screen.getByLabelText(/^current password/i), { target: { value: 'Old-password123' } });
+  fireEvent.change(screen.getByLabelText(/^new password/i), { target: { value: 'New-password123' } });
+  fireEvent.change(screen.getByLabelText(/^confirm new password/i), { target: { value: 'New-password123' } });
+};
+
+test('password dialog changes the password and preserves the signed-in screen', async () => {
+  setToken('token');
+  render(<App />);
+  await fillPasswordDialog();
+  fireEvent.click(screen.getByRole('button', { name: /save password/i }));
+  await waitFor(() => expect(auth.changePassword).toHaveBeenCalledWith('Old-password123', 'New-password123'));
+  expect(await screen.findByText(/password changed.*other sessions/i)).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(screen.getByText(USER.email)).toBeInTheDocument();
+});
+
+test('password dialog shows rejected password errors without signing out', async () => {
+  auth.changePassword.mockRejectedValue(new Error('Current password is incorrect'));
+  setToken('token');
+  render(<App />);
+  await fillPasswordDialog();
+  fireEvent.click(screen.getByRole('button', { name: /save password/i }));
+  expect(await screen.findByText('Current password is incorrect')).toBeInTheDocument();
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  expect(screen.getByText(USER.email)).toBeInTheDocument();
+});
+
+test('password dialog prevents mismatched password submission', async () => {
+  setToken('token');
+  render(<App />);
+  await fillPasswordDialog();
+  fireEvent.change(screen.getByLabelText(/^confirm new password/i), { target: { value: 'Different-password123' } });
+  fireEvent.click(screen.getByRole('button', { name: /save password/i }));
+  expect(await screen.findByText('New passwords do not match')).toBeInTheDocument();
+  expect(auth.changePassword).not.toHaveBeenCalled();
+});

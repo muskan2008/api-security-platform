@@ -1,0 +1,411 @@
+"""
+Vulnerable Test API for Security Scanner Demonstration
+
+This API intentionally contains security vulnerabilities for testing purposes.
+DO NOT USE IN PRODUCTION - Educational/Testing purposes only.
+
+Vulnerabilities demonstrated:
+- BOLA (Broken Object Level Authorization)
+- Broken Authentication
+- Excessive Data Exposure
+- Missing Rate Limiting
+- SQL Injection
+"""
+from fastapi import FastAPI, HTTPException, Header, Query, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from collections import defaultdict, deque
+from typing import Deque, Dict, Optional, List
+import re
+import sqlite3
+import os
+import time
+
+app = FastAPI(
+    title="Vulnerable Test API",
+    description="⚠️ INTENTIONALLY VULNERABLE API FOR SECURITY TESTING",
+    version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+# Initialize SQLite database
+DB_PATH = os.getenv("VULN_DB_PATH", "./vulnerable.db")
+SPEC_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "openapi.yaml")
+
+def init_db():
+    """Initialize database with sample data."""
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    # Create users table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY,
+            username TEXT UNIQUE,
+            password TEXT,
+            email TEXT,
+            phone TEXT,
+            ssn TEXT,
+            credit_card TEXT,
+            role TEXT,
+            salary REAL
+        )
+    ''')
+
+    # Create orders table
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS orders (
+            id INTEGER PRIMARY KEY,
+            user_id INTEGER,
+            product TEXT,
+            amount REAL,
+            status TEXT
+        )
+    ''')
+
+    # Insert sample data
+    sample_users = [
+        (1, 'admin', 'admin123', 'admin@test.com', '555-1234', '123-45-6789', '4111111111111111', 'admin', 150000),
+        (2, 'john', 'password', 'john@test.com', '555-5678', '987-65-4321', '4222222222222222', 'user', 75000),
+        (3, 'jane', 'jane123', 'jane@test.com', '555-9012', '456-78-9012', '4333333333333333', 'user', 80000),
+    ]
+
+    for user in sample_users:
+        try:
+            cursor.execute(
+                'INSERT OR IGNORE INTO users VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                user
+            )
+        except:
+            pass
+
+    sample_orders = [
+        (1, 1, 'Laptop', 1299.99, 'completed'),
+        (2, 1, 'Mouse', 49.99, 'completed'),
+        (3, 2, 'Keyboard', 129.99, 'pending'),
+        (4, 3, 'Monitor', 399.99, 'shipped'),
+    ]
+
+    for order in sample_orders:
+        try:
+            cursor.execute(
+                'INSERT OR IGNORE INTO orders VALUES (?, ?, ?, ?, ?)',
+                order
+            )
+        except:
+            pass
+
+    conn.commit()
+    conn.close()
+
+
+# Initialize database on startup
+init_db()
+
+
+# ============= MODELS =============
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class UserCreate(BaseModel):
+    username: str
+    password: str
+    email: str
+
+
+class SearchRequest(BaseModel):
+    query: str
+
+
+# ============= VULNERABLE ENDPOINTS =============
+
+# VULNERABILITY: No rate limiting on login
+@app.post("/api/auth/login")
+async def login(request: LoginRequest):
+    """
+    VULNERABLE: No rate limiting, weak credentials accepted
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    # VULNERABILITY: SQL Injection possible
+    query = f"SELECT * FROM users WHERE username = '{request.username}' AND password = '{request.password}'"
+    try:
+        cursor.execute(query)
+        user = cursor.fetchone()
+    except sqlite3.Error as exc:
+        # Keep verbose SQL errors intentional, but do not reset pooled HTTP connections.
+        raise HTTPException(status_code=500, detail=f"SQLite error: {exc}") from exc
+    finally:
+        conn.close()
+
+    if user:
+        # Return a simple token (vulnerable - predictable)
+        return {
+            "success": True,
+            "token": f"token_{user[0]}_{user[1]}",
+            "user_id": user[0],
+            "role": user[7]
+        }
+
+    raise HTTPException(status_code=401, detail="Invalid credentials")
+
+
+# VULNERABILITY: BOLA - No authorization check
+@app.get("/api/users/{user_id}")
+async def get_user(user_id: int, authorization: Optional[str] = Header(None)):
+    """
+    VULNERABLE: BOLA - Any user can access any other user's data
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
+    user = cursor.fetchone()
+    conn.close()
+
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    # VULNERABILITY: Excessive data exposure - returns all fields including sensitive data
+    return {
+        "id": user[0],
+        "username": user[1],
+        "password": user[2],  # Should never expose password!
+        "email": user[3],
+        "phone": user[4],
+        "ssn": user[5],       # Sensitive!
+        "credit_card": user[6],  # Sensitive!
+        "role": user[7],
+        "salary": user[8],    # Sensitive!
+        "internal_id": f"INT_{user[0]:05d}",
+        "api_key": "sk_live_abc123xyz789"  # Should never expose!
+    }
+
+
+# VULNERABILITY: BOLA on orders
+@app.get("/api/orders/{order_id}")
+async def get_order(order_id: int, authorization: Optional[str] = Header(None)):
+    """
+    VULNERABLE: BOLA - No check if user owns the order
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM orders WHERE id = ?", (order_id,))
+    order = cursor.fetchone()
+    conn.close()
+
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    return {
+        "id": order[0],
+        "user_id": order[1],
+        "product": order[2],
+        "amount": order[3],
+        "status": order[4]
+    }
+
+
+# VULNERABILITY: No authentication required
+@app.get("/api/users")
+async def list_users():
+    """
+    VULNERABLE: No authentication, exposes all users
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM users")
+    users = cursor.fetchall()
+    conn.close()
+
+    return [
+        {
+            "id": u[0],
+            "username": u[1],
+            "email": u[3],
+            "phone": u[4],
+            "ssn": u[5],  # Should not expose!
+            "role": u[7]
+        }
+        for u in users
+    ]
+
+
+# VULNERABILITY: SQL Injection
+@app.post("/api/search")
+async def search_users(request: SearchRequest):
+    """
+    VULNERABLE: SQL Injection in search query
+    """
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+
+    # VULNERABILITY: Direct string concatenation
+    query = f"SELECT id, username, email FROM users WHERE username LIKE '%{request.query}%'"
+
+    try:
+        cursor.execute(query)
+        results = cursor.fetchall()
+        conn.close()
+
+        return {
+            "results": [
+                {"id": r[0], "username": r[1], "email": r[2]}
+                for r in results
+            ]
+        }
+    except Exception as e:
+        conn.close()
+        # VULNERABILITY: Verbose error message
+        raise HTTPException(
+            status_code=500,
+            detail=f"Database error: {str(e)}. Query was: {query}"
+        )
+
+
+# VULNERABILITY: No rate limiting
+@app.get("/api/status")
+async def status():
+    """
+    VULNERABLE: No rate limiting
+    """
+    return {"status": "ok", "timestamp": "2024-01-01T00:00:00Z"}
+
+
+# VULNERABILITY: Debug endpoint exposed
+@app.get("/api/debug")
+async def debug_info():
+    """
+    VULNERABLE: Debug information exposed
+    """
+    return {
+        "database_path": DB_PATH,
+        "server_info": "Python/FastAPI",
+        "debug_mode": True,
+        "secret_key": "super_secret_key_12345",
+        "internal_endpoints": ["/admin", "/debug", "/metrics"]
+    }
+
+
+# VULNERABILITY: Admin endpoint without proper auth
+@app.get("/api/admin/users")
+async def admin_users(x_admin_token: Optional[str] = Header(None)):
+    """
+    VULNERABLE: Weak admin check (only checks header presence)
+    """
+    # Weak check - just checking if header exists
+    if not x_admin_token:
+        raise HTTPException(status_code=403, detail="Admin token required")
+
+    conn = sqlite3.connect(DB_PATH)
+    cursor = conn.cursor()
+    cursor.execute("SELECT * FROM users")
+    users = cursor.fetchall()
+    conn.close()
+
+    return {
+        "admin_access": True,
+        "total_users": len(users),
+        "users": [
+            {
+                "id": u[0],
+                "username": u[1],
+                "password": u[2],  # Exposing passwords!
+                "role": u[7],
+                "salary": u[8]
+            }
+            for u in users
+        ]
+    }
+
+
+@app.get("/")
+async def root():
+    return {
+        "message": "Vulnerable Test API",
+        "warning": "This API is intentionally vulnerable for security testing",
+        "docs": "/docs",
+        "spec": "/openapi.yaml",
+    }
+
+
+@app.get("/openapi.yaml", include_in_schema=False)
+async def openapi_yaml():
+    """Serve the hand-written spec so CI pipelines can scan via spec_url."""
+    return FileResponse(SPEC_PATH, media_type="application/yaml")
+
+
+# ============= SECURE CONTROL ENDPOINT =============
+# Correctly implemented endpoint used as a negative control when measuring
+# false positives: it enforces authentication, object ownership, minimal
+# response data and rate limiting.
+
+_RATE_LIMIT = 10
+_RATE_WINDOW = 10.0
+_rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
+
+
+def _rate_limit(client: str) -> Dict[str, str]:
+    now = time.monotonic()
+    bucket = _rate_buckets[client]
+    while bucket and now - bucket[0] > _RATE_WINDOW:
+        bucket.popleft()
+    if len(bucket) >= _RATE_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests",
+            headers={"Retry-After": str(int(_RATE_WINDOW)), "X-RateLimit-Limit": str(_RATE_LIMIT), "X-RateLimit-Remaining": "0"},
+        )
+    bucket.append(now)
+    return {"X-RateLimit-Limit": str(_RATE_LIMIT), "X-RateLimit-Remaining": str(_RATE_LIMIT - len(bucket))}
+
+
+def _user_from_token(authorization: Optional[str]) -> Optional[int]:
+    if not authorization or not authorization.startswith("Bearer "):
+        return None
+    match = re.fullmatch(r"token_(\d+)_(\w+)", authorization[len("Bearer "):].strip())
+    if not match:
+        return None
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        row = conn.execute("SELECT id FROM users WHERE id = ? AND username = ?", (int(match.group(1)), match.group(2))).fetchone()
+    finally:
+        conn.close()
+    return row[0] if row else None
+
+
+@app.get("/api/secure/orders/{order_id}")
+async def secure_get_order(order_id: int, request: Request, response: Response, authorization: Optional[str] = Header(None)):
+    """SECURE: authentication + ownership check + rate limiting + minimal data."""
+    client = request.client.host if request.client else "unknown"
+    rl_headers = _rate_limit(client)
+    for key, value in rl_headers.items():
+        response.headers[key] = value
+
+    user_id = _user_from_token(authorization)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Authentication required", headers={"WWW-Authenticate": "Bearer", **rl_headers})
+
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        order = conn.execute("SELECT id, product, status FROM orders WHERE id = ? AND user_id = ?", (order_id, user_id)).fetchone()
+    finally:
+        conn.close()
+    if not order:
+        raise HTTPException(status_code=404, detail="Order not found", headers=rl_headers)
+    return {"id": order[0], "product": order[1], "status": order[2]}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=8001)

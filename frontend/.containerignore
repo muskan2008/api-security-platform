@@ -1,0 +1,11 @@
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/*.db
+**/.env
+.git
+reports
+backend/reports
+benchmarks/results
+frontend/build
+*.pdf
