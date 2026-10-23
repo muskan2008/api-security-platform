@@ -210,9 +210,15 @@ resource "azurerm_container_app" "platform" {
       image  = local.images.api
       cpu    = 1
       memory = "2Gi"
+      # Apply schema migrations (adopting an older unversioned schema if needed) before serving.
+      command = ["/bin/sh", "-c", "python3 -m app.migrate upgrade --baseline-existing && exec python3 -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers"]
       env {
         name  = "APP_ENV"
         value = "production"
+      }
+      env {
+        name  = "DATABASE_AUTO_CREATE"
+        value = "false"
       }
       env {
         name  = "HARDENED_DEPLOYMENT"

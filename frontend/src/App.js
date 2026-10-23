@@ -19,13 +19,14 @@ import {
   Typography,
   createTheme,
 } from '@mui/material';
-import { Assessment, BugReport, CloudUpload, History, Logout, Security } from '@mui/icons-material';
+import { Assessment, BugReport, Business, CloudUpload, History, Logout, Security } from '@mui/icons-material';
 import Login from './components/Login';
 import PasswordChange from './components/PasswordChange';
 import ScanForm from './components/ScanForm';
 import ScanList from './components/ScanList';
 import ScanResults from './components/ScanResults';
 import ScanHistory from './components/ScanHistory';
+import Projects from './components/Projects';
 import { auth, errorMessage, getToken, scans as scansApi, setUnauthorizedHandler } from './services/api';
 
 const theme = createTheme({
@@ -35,7 +36,7 @@ const theme = createTheme({
   },
 });
 
-const TABS = { NEW: 0, SCANS: 1, RESULTS: 2, HISTORY: 3 };
+const TABS = { NEW: 0, SCANS: 1, RESULTS: 2, HISTORY: 3, PROJECTS: 4 };
 
 function App() {
   const [user, setUser] = useState(null);
@@ -181,6 +182,7 @@ function App() {
               <Tab icon={<BugReport />} label={`Scans (${scanList.length})`} />
               <Tab icon={<Assessment />} label="Results" disabled={!selectedScan} />
               <Tab icon={<History />} label="History" />
+              <Tab icon={<Business />} label="Projects" />
             </Tabs>
           </Paper>
 
@@ -199,6 +201,7 @@ function App() {
           )}
           {tab === TABS.RESULTS && selectedScan && <ScanResults scan={selectedScan} onDownload={download} />}
           {tab === TABS.HISTORY && <ScanHistory onView={viewScan} />}
+          {tab === TABS.PROJECTS && <Projects user={user} onView={viewScan} onError={setError} />}
         </Container>
       )}
 

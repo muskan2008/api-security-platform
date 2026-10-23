@@ -90,6 +90,7 @@ class Scan(Base):
 
     id = Column(String(36), primary_key=True, index=True)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    project_id = Column(Integer, ForeignKey("projects.id", ondelete="SET NULL"), nullable=True, index=True)
     specification_id = Column(Integer, ForeignKey("api_specifications.id"), nullable=True)
     status = Column(String(20), default=ScanStatus.PENDING.value, nullable=False)
     target_url = Column(String(512), nullable=False, index=True)

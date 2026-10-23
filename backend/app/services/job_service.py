@@ -103,7 +103,7 @@ def _secrets(config):
 
 
 def enqueue_scan(db, *, target_url, user, source, config, spec_content=None,
-                 parsed=None, spec_url=None, source_metadata=None, callback_url=None):
+                 parsed=None, spec_url=None, source_metadata=None, callback_url=None, project_id=None):
     """Commit scan and encrypted job together, or leave neither behind."""
     limits = queue_settings()
     cipher = _cipher()
@@ -141,7 +141,7 @@ def enqueue_scan(db, *, target_url, user, source, config, spec_content=None,
         scan = scan_service.create_scan_record(
             db, target_url=target_url, user=user, source=source, config=config,
             source_metadata=_clean(redact_evidence(source_metadata or {}), _secrets(config)),
-            callback_url=callback_url, commit=False,
+            callback_url=callback_url, commit=False, project_id=project_id,
         )
         # Raw specifications can embed credentials; keep them only in ciphertext.
         scan.total_endpoints = len(parsed.endpoints) if parsed else 0

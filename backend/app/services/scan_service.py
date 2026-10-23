@@ -12,12 +12,14 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import HTTPException
+from sqlalchemy import or_
 from sqlalchemy.orm import Query, Session
 
 from ..core.database import session_scope
 from ..core.security import TargetNotAllowedError, redact_evidence, validate_outbound_url
 from ..detectors.base import DetectorResult
 from ..models.models import ApiSpecification, Endpoint, Report, Scan, ScanStatus, User, Vulnerability
+from ..models.tenancy import Membership, Project
 from ..parsers.openapi_parser import ParsedSpec
 from ..reporters import ReportGenerator
 from ..scanner.scanner import ScanConfig, ScanResult, SecurityScanner
@@ -77,6 +79,7 @@ def create_scan_record(
     callback_url: Optional[str] = None,
     status: str = ScanStatus.PENDING.value,
     commit: bool = True,
+    project_id: Optional[int] = None,
 ) -> Scan:
     spec_row = None
     if spec_content is not None and parsed is not None:
@@ -86,6 +89,7 @@ def create_scan_record(
     scan = Scan(
         id=new_scan_id(),
         user_id=user.id if user else None,
+        project_id=project_id,
         specification=spec_row,
         status=status,
         target_url=target_url,
@@ -108,7 +112,13 @@ def create_scan_record(
 def visible_scans(db: Session, user: User) -> Query:
     query = db.query(Scan)
     if not user.is_admin:
-        query = query.filter(Scan.user_id == user.id)
+        # Own scans plus every scan of a project in an organization the user belongs to.
+        member_projects = (
+            db.query(Project.id)
+            .join(Membership, Membership.organization_id == Project.organization_id)
+            .filter(Membership.user_id == user.id)
+        )
+        query = query.filter(or_(Scan.user_id == user.id, Scan.project_id.in_(member_projects)))
     return query
 
 
@@ -138,6 +148,7 @@ def scan_summary(scan: Scan) -> Dict[str, Any]:
         "medium_count": scan.medium_count or 0,
         "low_count": scan.low_count or 0,
         "owner_id": scan.user_id,
+        "project_id": scan.project_id,
     }
 
 

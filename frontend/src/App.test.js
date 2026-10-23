@@ -1,12 +1,12 @@
 import React from 'react';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import App from './App';
-import { auth, history, scans, setToken } from './services/api';
+import { auth, history, orgs, projects, scans, setToken, targets } from './services/api';
 
 jest.mock('@mui/icons-material', () => Object.fromEntries([
   'Assessment', 'BugReport', 'CloudUpload', 'History', 'Logout', 'Security',
   'CheckCircle', 'Error', 'Info', 'Warning', 'CompareArrows', 'Refresh',
-  'ExpandMore', 'PlayArrow', 'Download', 'Delete',
+  'ExpandMore', 'PlayArrow', 'Download', 'Delete', 'Business', 'Add', 'ContentCopy',
 ].map((name) => [name, () => null])));
 
 jest.mock('./services/api', () => {
@@ -16,6 +16,11 @@ jest.mock('./services/api', () => {
     auth: { config: jest.fn(), login: jest.fn(), register: jest.fn(), me: jest.fn(), logout: jest.fn(), changePassword: jest.fn() },
     scans: { list: jest.fn(), get: jest.fn(), create: jest.fn(), remove: jest.fn(), downloadReport: jest.fn() },
     history: { list: jest.fn(), trends: jest.fn(), stats: jest.fn(), compare: jest.fn() },
+    orgs: { list: jest.fn(), create: jest.fn(), usage: jest.fn(), members: jest.fn(), addMember: jest.fn(), removeMember: jest.fn() },
+    projects: {
+      list: jest.fn(), create: jest.fn(), update: jest.fn(), scans: jest.fn(), keys: jest.fn(), createKey: jest.fn(), revokeKey: jest.fn(),
+    },
+    targets: { list: jest.fn(), create: jest.fn(), verify: jest.fn(), approve: jest.fn(), remove: jest.fn() },
   };
 });
 
@@ -31,6 +36,12 @@ const SCAN = {
   total_vulnerabilities: 1,
   critical_count: 1,
   high_count: 0,
+};
+
+const ORG = { id: 5, name: 'Acme', slug: 'acme', role: 'owner', monthly_scan_limit: 100, created_at: '2026-10-01T00:00:00' };
+const PROJECT = {
+  id: 7, org_id: 5, name: 'Payments API', slug: 'payments-api', fail_on_severity: 'high',
+  created_at: '2026-10-01T00:00:00', scan_count: 4, last_scan_at: '2026-10-21T10:00:00',
 };
 
 // CRA enables `resetMocks`, so implementations are (re)defined before every test
@@ -65,6 +76,14 @@ beforeEach(() => {
   history.list.mockResolvedValue([]);
   history.trends.mockResolvedValue({ trends: [] });
   history.stats.mockResolvedValue(null);
+  orgs.list.mockResolvedValue([ORG]);
+  orgs.usage.mockResolvedValue({ month: '2026-10', scans_used: 3, monthly_scan_limit: 100 });
+  orgs.members.mockResolvedValue([{ user_id: 1, email: 'tester@example.com', full_name: 'Tester', role: 'owner' }]);
+  projects.list.mockResolvedValue([PROJECT]);
+  projects.scans.mockResolvedValue([{ ...SCAN, project_id: 7 }]);
+  projects.keys.mockResolvedValue([]);
+  projects.createKey.mockResolvedValue({ id: 1, name: 'jenkins', prefix: 'asp_abcd', key: 'asp_abcd_full_secret', created_at: '2026-10-21T10:00:00' });
+  targets.list.mockResolvedValue([{ id: 2, host: 'api.example.com', token: 't', verified_at: null }]);
 });
 
 afterEach(() => setToken(null));
@@ -190,4 +209,42 @@ test('password dialog prevents mismatched password submission', async () => {
   fireEvent.click(screen.getByRole('button', { name: /save password/i }));
   expect(await screen.findByText('New passwords do not match')).toBeInTheDocument();
   expect(auth.changePassword).not.toHaveBeenCalled();
+});
+
+const openProjectsTab = async () => {
+  setToken('token');
+  render(<App />);
+  fireEvent.click(await screen.findByRole('tab', { name: /projects/i }));
+  return screen.findByText('Payments API');
+};
+
+test('Projects tab lists orgs, usage and projects; clicking a project scan opens results', async () => {
+  fireEvent.click(await openProjectsTab());
+  expect(screen.getByText('Acme (owner)')).toBeInTheDocument();
+  expect(screen.getByText(/scans this month: 3 \/ 100/i)).toBeInTheDocument();
+  expect(screen.getByText('api.example.com')).toBeInTheDocument();
+  expect(projects.scans).toHaveBeenCalledWith(7);
+  fireEvent.click(await screen.findByText('http://localhost:8001'));
+  expect(await screen.findByText("SQL Injection in 'query'")).toBeInTheDocument();
+  expect(scans.get).toHaveBeenCalledWith('abc123');
+});
+
+test('creating an API key shows the full key once', async () => {
+  fireEvent.click(await openProjectsTab());
+  fireEvent.click(await screen.findByRole('button', { name: /create key/i }));
+  fireEvent.click(screen.getByRole('button', { name: /^create$/i }));
+  await waitFor(() => expect(projects.createKey).toHaveBeenCalledWith(7, 'jenkins'));
+  expect(await screen.findByDisplayValue('asp_abcd_full_secret')).toBeInTheDocument();
+  expect(screen.getByText(/copy it now — it won't be shown again/i)).toBeInTheDocument();
+  expect(screen.getByText('asp-ci-api-key')).toBeInTheDocument();
+});
+
+test('member role hides management buttons', async () => {
+  orgs.list.mockResolvedValue([{ ...ORG, role: 'member' }]);
+  fireEvent.click(await openProjectsTab());
+  expect(await screen.findByText('API keys')).toBeInTheDocument();
+  for (const name of [/new project/i, /create key/i, /add target/i, /add member/i, /^edit$/i, /remove/i, /delete/i]) {
+    expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
+  }
+  expect(screen.getByRole('button', { name: /new organization/i })).toBeInTheDocument();
 });

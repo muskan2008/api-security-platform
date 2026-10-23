@@ -1,6 +1,6 @@
 from alembic import context
 from app.core.database import Base, engine
-from app.models import models
+from app.models import models, tenancy
 from app.auth import models as auth_models
 from app.services import job_service
 

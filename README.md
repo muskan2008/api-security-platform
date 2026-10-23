@@ -38,10 +38,12 @@ returned to Jenkins.
 
 ## 2. Jenkins pipeline
 
-Use [Jenkinsfile](Jenkinsfile) as a Pipeline job (script from SCM). Jenkins needs Python 3 and the
-plugins Pipeline, JUnit, HTML Publisher, Credentials Binding and Timestamper.
+Use [Jenkinsfile](Jenkinsfile) as a Pipeline job (script from SCM). The stage only uses `curl`;
+Jenkins needs the plugins Pipeline, Pipeline Utility Steps, JUnit, HTML Publisher, Credentials
+Binding and Timestamper.
 
-1. Add a **Secret text** credential with ID `asp-ci-api-key` = a value from `CI_API_KEYS` in `.env`.
+1. Add a **Secret text** credential with ID `asp-ci-api-key` = a **project API key** (`asp_...`,
+   see section 3) or, for single-team setups, a value from `CI_API_KEYS`.
 2. Build with parameters:
    - `PLATFORM_URL` — the platform address (e.g. `https://security.example.com`)
    - `TARGET_URL` — the deployed API to scan, as reachable from the platform
@@ -59,12 +61,45 @@ plugins Pipeline, JUnit, HTML Publisher, Credentials Binding and Timestamper.
    above `FAIL_ON_SEVERITY` exist (the sample API is intentionally vulnerable), **FAILURE** if the
    scan could not run.
 
-The stage runs [scripts/jenkins_scan.py](scripts/jenkins_scan.py). The same call with curl:
+The core call of the stage:
 
 ```bash
 curl -H "X-API-Key: $ASP_API_KEY" -F spec_file=@openapi.yaml -F target_url=http://vulnerable-api:8001 \
      $PLATFORM_URL/api/v1/webhook/jenkins/upload
 ```
+
+## 3. Organizations, projects and API keys
+
+The platform is multi-tenant. In the dashboard's **Projects** tab:
+
+1. **Create an organization** (you become its owner) and add members by email with a role:
+   `owner`, `admin` (manage projects, keys, targets, members), `member` or `viewer` (read only).
+   Members see every scan of their organization's projects.
+2. **Create a project** per application/pipeline and choose its default quality gate
+   (`fail_on_severity`).
+3. **Create an API key** for the project. The full key is shown once; only a hash is stored.
+   Put it in Jenkins as the `asp-ci-api-key` credential. Keys can be revoked at any time.
+4. **Verify scan targets.** A project key can only scan hosts its organization has proven it
+   controls: publish the shown token as a DNS TXT record `_asp-verification.<host>` or at
+   `https://<host>/.well-known/asp-verification.txt`, then press **Verify**. Platform admins can
+   approve internal hosts that have no public DNS.
+
+Each organization has a monthly scan limit (default 500; HTTP 429 when reached). A project key
+only sees its own project's scans. The legacy `CI_API_KEYS` keep working and are not tied to a
+project; `ALLOWED_TARGET_HOSTS` still applies to every scan.
+
+### Any CI system: `cli/asp.py`
+
+A single-file, standard-library-only client (Python 3.8+) for GitHub Actions, GitLab CI, Azure
+Pipelines, etc.:
+
+```bash
+export ASP_API_KEY=asp_...
+python3 cli/asp.py scan --url https://security.example.com --spec openapi.yaml \
+    --target https://staging-api.example.com --junit security-tests.xml
+```
+
+Exit code `0` = gate passed, `2` = findings at or above the gate, `1` = error.
 
 ## API
 
@@ -79,8 +114,15 @@ All paths are under `/api/v1`; full schemas at `/docs`.
 | `POST /webhook/jenkins/upload` | **Jenkins: upload YAML, returns dashboard/test-result links** |
 | `POST /webhook/jenkins`, `/webhook/trigger`, `/webhook/github`, `/webhook/gitlab` | Other CI webhooks |
 | `GET /webhook/status/{id}`, `/webhook/result/{id}`, `/webhook/report/{id}/{format\|junit}` | CI polling, results, reports |
+| `GET/POST /orgs`, `/orgs/{id}/members`, `/orgs/{id}/usage` | Organizations, members, monthly usage |
+| `GET/POST /orgs/{id}/projects`, `PATCH /projects/{id}`, `GET /projects/{id}/scans` | Projects |
+| `GET/POST /projects/{id}/keys`, `DELETE /projects/{id}/keys/{key_id}` | Project API keys |
+| `GET/POST /orgs/{id}/targets`, `POST /targets/{id}/verify\|approve`, `DELETE /targets/{id}` | Verified scan targets |
 
-Webhook endpoints require the `X-API-Key` header (one of `CI_API_KEYS`).
+Webhook endpoints require the `X-API-Key` header: a project key or one of `CI_API_KEYS`.
+
+Schema changes are applied with `python -m app.migrate upgrade` (the Azure deployment runs it on
+start, adopting databases created before migrations with `--baseline-existing`).
 
 ## Tests
 
@@ -91,6 +133,7 @@ cd frontend && npm ci && npm test       # frontend
 
 ## Notes
 
-- Only scan APIs you are authorised to test; scan targets must be listed in `ALLOWED_TARGET_HOSTS`.
+- Only scan APIs you are authorised to test; scan targets must be listed in `ALLOWED_TARGET_HOSTS`
+  and, for project keys, verified by the organization.
 - Findings are heuristic security checks, not a certification. Measured accuracy and corrections to
   the dissertation report are in [docs/REPORT_CORRECTIONS.md](docs/REPORT_CORRECTIONS.md).

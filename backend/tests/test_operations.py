@@ -93,3 +93,26 @@ def test_current_unversioned_development_schema_can_be_adopted(tmp_path):
     result = migrate(database, "upgrade", "--baseline-existing")
     assert result.returncode == 0, result.stderr
     assert migrate(database, "check").returncode == 0
+
+def test_pre_tenancy_unversioned_schema_is_stamped_and_upgraded(tmp_path):
+    """Databases created by create_all before multi-tenancy (e.g. the first Azure deploy) upgrade in place."""
+    from alembic import command
+    from app.migrate import configuration
+
+    database = tmp_path / "pre-tenancy.db"
+    engine = create_engine("sqlite:///" + str(database))
+    with engine.begin() as connection:
+        config = configuration()
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0002")
+        connection.execute(text("DROP TABLE alembic_version"))
+        connection.execute(text("INSERT INTO scans (id, status, target_url, source) VALUES ('old-scan', 'completed', 'x', 'web')"))
+    try:
+        result = migrate(database, "upgrade", "--baseline-existing")
+        assert result.returncode == 0, result.stderr
+        assert migrate(database, "check").returncode == 0
+        with engine.connect() as connection:
+            row = connection.execute(text("SELECT id, project_id FROM scans")).one()
+            assert tuple(row) == ("old-scan", None)
+    finally:
+        engine.dispose()

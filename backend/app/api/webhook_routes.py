@@ -3,7 +3,9 @@ CI/CD Webhook Integration Routes
 Webhook endpoints for GitHub, GitLab, Jenkins and generic CI pipelines.
 
 Authentication:
-- /trigger, /jenkins, /status, /result: `X-API-Key` header (one of CI_API_KEYS)
+- /trigger, /jenkins, /status, /result, /report: `X-API-Key` header. Either a project key
+  (`asp_...`, created in the dashboard; scoped to one project and its organization's verified
+  targets) or one of the legacy global CI_API_KEYS.
 - /github: HMAC-SHA256 signature (`X-Hub-Signature-256`) using WEBHOOK_SECRET
 - /gitlab: `X-Gitlab-Token` header equal to GITLAB_WEBHOOK_TOKEN
 """
@@ -26,7 +28,8 @@ from ..models.models import Scan, ScanStatus, User
 from ..parsers import OpenAPIParser
 from ..reporters.junit import build_junit
 from ..scanner.scanner import ALL_DETECTORS, ScanConfig
-from ..services import job_service, scan_service
+from ..services import job_service, scan_service, tenancy
+from ..services.tenancy import CIContext
 
 logger = logging.getLogger(__name__)
 
@@ -87,16 +90,26 @@ def verify_github_signature(payload: bytes, signature: Optional[str], secret: st
     return hmac.compare_digest(expected, signature)
 
 
-def require_api_key(x_api_key: Optional[str] = Header(None, alias="X-API-Key")) -> str:
+def require_api_key(
+    x_api_key: Optional[str] = Header(None, alias="X-API-Key"), db: Session = Depends(get_db),
+) -> CIContext:
+    """Accept a project key (asp_...) or one of the legacy global CI_API_KEYS."""
+    if x_api_key and x_api_key.startswith(tenancy.KEY_PREFIX):
+        key = tenancy.resolve_key(db, x_api_key)
+        if key is None:
+            raise HTTPException(status_code=401, detail="Invalid or revoked project API key")
+        return CIContext(project=key.project, key=key)
     keys = settings.ci_api_keys
     if not keys:
         raise HTTPException(status_code=503, detail="CI integration disabled: CI_API_KEYS is not configured")
     if not x_api_key or not any(hmac.compare_digest(x_api_key, k) for k in keys):
         raise HTTPException(status_code=401, detail="Invalid or missing X-API-Key")
-    return x_api_key
+    return CIContext()
 
 
-def _ci_owner(db: Session) -> Optional[User]:
+def _ci_owner(db: Session, ctx: Optional[CIContext] = None) -> Optional[User]:
+    if ctx and ctx.key and ctx.key.created_by:
+        return db.get(User, ctx.key.created_by)
     if not settings.CI_SCAN_OWNER_EMAIL:
         return None
     return db.query(User).filter(User.email == settings.CI_SCAN_OWNER_EMAIL.lower()).first()
@@ -125,8 +138,12 @@ def _queue_scan(
     auth_token: Optional[str] = None,
     auth_token_secondary: Optional[str] = None,
     parsed=None,
+    ctx: Optional[CIContext] = None,
 ) -> Scan:
     metadata = dict(metadata)
+    project = ctx.project if ctx else None
+    if project is not None and not metadata.get("fail_on_severity"):
+        metadata["fail_on_severity"] = project.fail_on_severity
     if "fail_on_severity" in metadata:
         metadata["fail_on_severity"] = _severity(metadata["fail_on_severity"])
     unknown = [d for d in detectors if d not in ALL_DETECTORS]
@@ -137,6 +154,12 @@ def _queue_scan(
     callback_url = _check_url(callback_url, "callback")
     if not spec_url and not spec_content:
         raise HTTPException(status_code=400, detail="Either spec_url or spec_content is required")
+    project_id = None
+    if project is not None:
+        tenancy.require_verified_target(db, project.organization_id, target_url)
+        tenancy.enforce_quota(db, project.organization)
+        project_id = project.id
+    owner = _ci_owner(db, ctx)
 
     config = ScanConfig(
         target_url=target_url,
@@ -146,13 +169,13 @@ def _queue_scan(
     )
     if job_service.durable_mode():
         return job_service.enqueue_scan(
-            db, target_url=target_url, user=_ci_owner(db), source=source, config=config,
+            db, target_url=target_url, user=owner, source=source, config=config,
             spec_content=spec_content, spec_url=spec_url, parsed=parsed,
-            source_metadata=metadata, callback_url=callback_url,
+            source_metadata=metadata, callback_url=callback_url, project_id=project_id,
         )
     scan = scan_service.create_scan_record(
-        db, target_url=target_url, user=_ci_owner(db), source=source, config=config,
-        source_metadata=metadata, callback_url=callback_url,
+        db, target_url=target_url, user=owner, source=source, config=config,
+        source_metadata=metadata, callback_url=callback_url, project_id=project_id,
     )
     background_tasks.add_task(run_webhook_scan, scan.id, spec_url, spec_content, config)
     return scan
@@ -189,7 +212,7 @@ async def trigger_scan(
     request: WebhookScanRequest,
     http_request: Request,
     background_tasks: BackgroundTasks,
-    _: str = Depends(require_api_key),
+    ctx: CIContext = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """
@@ -209,25 +232,26 @@ async def trigger_scan(
     scan = _queue_scan(
         db, background_tasks, source="webhook", target_url=request.target_url,
         spec_url=request.spec_url, spec_content=request.spec_content, detectors=request.detectors,
-        metadata=metadata, callback_url=request.callback_url,
+        metadata=metadata, callback_url=request.callback_url, ctx=ctx,
         auth_token=request.auth_token, auth_token_secondary=request.auth_token_secondary,
     )
     return _response(scan, "Scan has been queued. Poll the status URL to check progress.", http_request)
 
 
-def _get_ci_scan(db: Session, scan_id: str) -> Scan:
+def _get_ci_scan(db: Session, scan_id: str, ctx: CIContext) -> Scan:
     scan = db.get(Scan, scan_id)
-    if scan is None:
+    # A project key only sees its own project's scans; 404 avoids disclosing other tenants' IDs.
+    if scan is None or (ctx.project is not None and scan.project_id != ctx.project.id):
         raise HTTPException(status_code=404, detail="Scan not found")
     return scan
 
 
 @router.get("/status/{scan_id}")
 async def get_scan_status(
-    scan_id: str, http_request: Request, _: str = Depends(require_api_key), db: Session = Depends(get_db),
+    scan_id: str, http_request: Request, ctx: CIContext = Depends(require_api_key), db: Session = Depends(get_db),
 ):
     """Status of a scan (for CI polling)."""
-    summary = scan_service.scan_summary(_get_ci_scan(db, scan_id))
+    summary = scan_service.scan_summary(_get_ci_scan(db, scan_id, ctx))
     summary["links"] = scan_links(http_request, scan_id)
     return summary
 
@@ -264,11 +288,11 @@ async def get_scan_result(
     scan_id: str,
     http_request: Request,
     fail_on_severity: Optional[str] = None,
-    _: str = Depends(require_api_key),
+    ctx: CIContext = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """Full result of a finished scan, including a CI quality-gate verdict."""
-    scan = _get_ci_scan(db, scan_id)
+    scan = _get_ci_scan(db, scan_id, ctx)
     if scan.status not in ("completed", "failed"):
         raise HTTPException(status_code=409, detail=f"Scan is not finished. Current status: {scan.status}")
     threshold = (
@@ -289,13 +313,13 @@ def _defaults_from(payload_target: Optional[str], payload_spec: Optional[str]):
 
 @router.get("/report/{scan_id}/{format}")
 async def ci_report(
-    scan_id: str, format: str, _: str = Depends(require_api_key), db: Session = Depends(get_db),
+    scan_id: str, format: str, ctx: CIContext = Depends(require_api_key), db: Session = Depends(get_db),
 ):
     """Download reports using the same privileged CI key as result polling.
 
     Formats: `json`, `html`, `pdf`, and `junit` (JUnit XML for CI "Test Results" views).
     """
-    scan = _get_ci_scan(db, scan_id)
+    scan = _get_ci_scan(db, scan_id, ctx)
     if format == "junit":
         if scan.status not in ("completed", "failed"):
             raise HTTPException(status_code=409, detail="Scan is not finished")
@@ -415,7 +439,7 @@ async def jenkins_webhook(
     payload: JenkinsPayload,
     http_request: Request,
     background_tasks: BackgroundTasks,
-    _: str = Depends(require_api_key),
+    ctx: CIContext = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """
@@ -434,7 +458,7 @@ async def jenkins_webhook(
         metadata["fail_on_severity"] = _severity(payload.fail_on_severity)
     scan = _queue_scan(
         db, background_tasks, source="jenkins", target_url=target_url, spec_url=spec_url,
-        spec_content=None, detectors=payload.detectors, metadata=metadata,
+        spec_content=None, detectors=payload.detectors, metadata=metadata, ctx=ctx,
     )
     return {"status": "queued", "scan_id": scan.id, "job": payload.job_name, "build": payload.build_number,
             "links": scan_links(http_request, scan.id)}
@@ -451,7 +475,7 @@ async def jenkins_upload(
     build_url: Optional[str] = Form(None),
     detectors: str = Form(",".join(ALL_DETECTORS)),
     fail_on_severity: Optional[str] = Form(None),
-    _: str = Depends(require_api_key),
+    ctx: CIContext = Depends(require_api_key),
     db: Session = Depends(get_db),
 ):
     """
@@ -485,7 +509,7 @@ async def jenkins_upload(
     scan = _queue_scan(
         db, background_tasks, source="jenkins", target_url=target_url, spec_url=None,
         spec_content=spec_content, parsed=parsed,
-        detectors=[d.strip() for d in detectors.split(",") if d.strip()], metadata=metadata,
+        detectors=[d.strip() for d in detectors.split(",") if d.strip()], metadata=metadata, ctx=ctx,
     )
     return {"status": "queued", "scan_id": scan.id, "job": job_name, "build": build_number,
             "endpoints": len(parsed.endpoints), "links": scan_links(http_request, scan.id)}

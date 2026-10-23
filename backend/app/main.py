@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from .api import router
 from .api.auth_routes import router as auth_router
 from .api.history_routes import router as history_router
+from .api.tenancy_routes import router as tenancy_router
 from .api.webhook_routes import router as webhook_router
 from .auth import seed_admin_user
 from .core.config import settings, validate_production_settings
@@ -94,7 +95,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_credentials=False,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
 
@@ -102,6 +103,7 @@ app.include_router(router, prefix="/api/v1", tags=["Security Scanning"])
 app.include_router(auth_router)
 app.include_router(webhook_router)
 app.include_router(history_router)
+app.include_router(tenancy_router)
 
 
 @app.get("/api/v1/ready", include_in_schema=False)

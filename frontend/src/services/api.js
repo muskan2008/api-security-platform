@@ -109,4 +109,31 @@ export const history = {
   compare: async (a, b) => (await client.get(`/history/compare/${a}/${b}`)).data,
 };
 
+export const orgs = {
+  list: async () => (await client.get('/orgs')).data,
+  create: async (name) => (await client.post('/orgs', { name })).data,
+  usage: async (orgId) => (await client.get(`/orgs/${orgId}/usage`)).data,
+  members: async (orgId) => (await client.get(`/orgs/${orgId}/members`)).data,
+  addMember: async (orgId, email, role) => (await client.post(`/orgs/${orgId}/members`, { email, role })).data,
+  removeMember: async (orgId, userId) => (await client.delete(`/orgs/${orgId}/members/${userId}`)).data,
+};
+
+export const projects = {
+  list: async (orgId) => (await client.get(`/orgs/${orgId}/projects`)).data,
+  create: async (orgId, payload) => (await client.post(`/orgs/${orgId}/projects`, payload)).data,
+  update: async (projectId, payload) => (await client.patch(`/projects/${projectId}`, payload)).data,
+  scans: async (projectId, limit = 50) => (await client.get(`/projects/${projectId}/scans`, { params: { limit } })).data,
+  keys: async (projectId) => (await client.get(`/projects/${projectId}/keys`)).data,
+  createKey: async (projectId, name) => (await client.post(`/projects/${projectId}/keys`, { name })).data,
+  revokeKey: async (projectId, keyId) => (await client.delete(`/projects/${projectId}/keys/${keyId}`)).data,
+};
+
+export const targets = {
+  list: async (orgId) => (await client.get(`/orgs/${orgId}/targets`)).data,
+  create: async (orgId, host) => (await client.post(`/orgs/${orgId}/targets`, { host })).data,
+  verify: async (targetId) => (await client.post(`/targets/${targetId}/verify`)).data,
+  approve: async (targetId) => (await client.post(`/targets/${targetId}/approve`)).data,
+  remove: async (targetId) => (await client.delete(`/targets/${targetId}`)).data,
+};
+
 export default client;
