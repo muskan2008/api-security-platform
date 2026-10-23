@@ -51,6 +51,12 @@ variable "allowed_scan_targets" {
   default     = "vulnerable-api,localhost,127.0.0.1"
 }
 
+variable "fixed_vulnerabilities" {
+  description = "Demo remediation on the vulnerable API: \"\" (all flaws), \"all\", or a list such as \"sqli,data_exposure,bola\"."
+  type        = string
+  default     = "sqli,data_exposure,bola"
+}
+
 data "azurerm_container_app_environment" "env" {
   name                = var.container_app_environment.name
   resource_group_name = var.container_app_environment.resource_group
@@ -313,6 +319,10 @@ resource "azurerm_container_app" "vulnerable_api" {
       image  = local.images.vuln
       cpu    = 0.25
       memory = "0.5Gi"
+      env {
+        name  = "FIXED_VULNERABILITIES"
+        value = var.fixed_vulnerabilities
+      }
     }
   }
 

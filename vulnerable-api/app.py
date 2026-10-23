@@ -40,6 +40,14 @@ app.add_middleware(
 DB_PATH = os.getenv("VULN_DB_PATH", "./vulnerable.db")
 SPEC_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "openapi.yaml")
 
+# Demonstrates remediation: FIXED_VULNERABILITIES=sqli,data_exposure,bola (or "all").
+# Unset (the default) keeps every vulnerability, as the tests and benchmark expect.
+_FIXED = {v.strip().lower() for v in os.getenv("FIXED_VULNERABILITIES", "").split(",") if v.strip()}
+
+
+def fixed(name: str) -> bool:
+    return "all" in _FIXED or name in _FIXED
+
 def init_db():
     """Initialize database with sample data."""
     conn = sqlite3.connect(DB_PATH)
@@ -141,7 +149,11 @@ async def login(request: LoginRequest):
     # VULNERABILITY: SQL Injection possible
     query = f"SELECT * FROM users WHERE username = '{request.username}' AND password = '{request.password}'"
     try:
-        cursor.execute(query)
+        if fixed("sqli"):
+            cursor.execute("SELECT * FROM users WHERE username = ? AND password = ?",
+                           (request.username, request.password))
+        else:
+            cursor.execute(query)
         user = cursor.fetchone()
     except sqlite3.Error as exc:
         # Keep verbose SQL errors intentional, but do not reset pooled HTTP connections.
@@ -167,6 +179,8 @@ async def get_user(user_id: int, authorization: Optional[str] = Header(None)):
     """
     VULNERABLE: BOLA - Any user can access any other user's data
     """
+    if fixed("bola"):
+        _require_owner(authorization, user_id)
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM users WHERE id = ?", (user_id,))
@@ -176,6 +190,8 @@ async def get_user(user_id: int, authorization: Optional[str] = Header(None)):
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
+    if fixed("data_exposure"):
+        return {"id": user[0], "username": user[1], "email": user[3], "role": user[7]}
     # VULNERABILITY: Excessive data exposure - returns all fields including sensitive data
     return {
         "id": user[0],
@@ -206,6 +222,8 @@ async def get_order(order_id: int, authorization: Optional[str] = Header(None)):
 
     if not order:
         raise HTTPException(status_code=404, detail="Order not found")
+    if fixed("bola"):
+        _require_owner(authorization, order[1])
 
     return {
         "id": order[0],
@@ -228,6 +246,8 @@ async def list_users():
     users = cursor.fetchall()
     conn.close()
 
+    if fixed("data_exposure"):
+        return [{"id": u[0], "username": u[1], "role": u[7]} for u in users]
     return [
         {
             "id": u[0],
@@ -252,6 +272,14 @@ async def search_users(request: SearchRequest):
 
     # VULNERABILITY: Direct string concatenation
     query = f"SELECT id, username, email FROM users WHERE username LIKE '%{request.query}%'"
+
+    if fixed("sqli"):
+        try:
+            results = cursor.execute("SELECT id, username, email FROM users WHERE username LIKE ?",
+                                     (f"%{request.query}%",)).fetchall()
+        finally:
+            conn.close()
+        return {"results": [{"id": r[0], "username": r[1], "email": r[2]} for r in results]}
 
     try:
         cursor.execute(query)
@@ -313,6 +341,9 @@ async def admin_users(x_admin_token: Optional[str] = Header(None)):
     users = cursor.fetchall()
     conn.close()
 
+    if fixed("data_exposure"):
+        return {"admin_access": True, "total_users": len(users),
+                "users": [{"id": u[0], "username": u[1], "role": u[7]} for u in users]}
     return {
         "admin_access": True,
         "total_users": len(users),
@@ -382,6 +413,15 @@ def _user_from_token(authorization: Optional[str]) -> Optional[int]:
     finally:
         conn.close()
     return row[0] if row else None
+
+
+def _require_owner(authorization: Optional[str], owner_id: int) -> None:
+    """BOLA fix: the caller must be authenticated and own the object."""
+    user_id = _user_from_token(authorization)
+    if user_id is None:
+        raise HTTPException(status_code=401, detail="Authentication required", headers={"WWW-Authenticate": "Bearer"})
+    if user_id != owner_id:
+        raise HTTPException(status_code=404, detail="Not found")
 
 
 @app.get("/api/secure/orders/{order_id}")
