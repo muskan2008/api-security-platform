@@ -1,0 +1,206 @@
+{
+  "generated_at": "2026-10-22T07:05:22.480897+00:00",
+  "mode": "in-process",
+  "target": "vulnerable-api (ASGI in-process)",
+  "ground_truth_items": 23,
+  "scenarios": {
+    "single_identity": {
+      "metrics": [
+        {
+          "category": "API1:2023",
+          "tp": 2,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        {
+          "category": "API2:2023",
+          "tp": 4,
+          "fp": 1,
+          "fn": 2,
+          "precision": 0.8,
+          "recall": 0.667,
+          "f1": 0.727
+        },
+        {
+          "category": "API3:2023",
+          "tp": 3,
+          "fp": 0,
+          "fn": 1,
+          "precision": 1.0,
+          "recall": 0.75,
+          "f1": 0.857
+        },
+        {
+          "category": "API4:2023",
+          "tp": 8,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        {
+          "category": "API8:2023",
+          "tp": 2,
+          "fp": 0,
+          "fn": 1,
+          "precision": 1.0,
+          "recall": 0.667,
+          "f1": 0.8
+        },
+        {
+          "category": "ALL",
+          "tp": 19,
+          "fp": 1,
+          "fn": 4,
+          "precision": 0.95,
+          "recall": 0.826,
+          "f1": 0.884
+        }
+      ],
+      "deterministic_across_runs": true,
+      "false_positives": [
+        [
+          "API2:2023",
+          "GET",
+          "/api/status"
+        ]
+      ],
+      "false_negatives": [
+        [
+          "API2:2023",
+          "GET",
+          "/api/admin/users"
+        ],
+        [
+          "API2:2023",
+          "POST",
+          "/api/auth/login"
+        ],
+        [
+          "API3:2023",
+          "GET",
+          "/api/admin/users"
+        ],
+        [
+          "API8:2023",
+          "GET",
+          "/api/debug"
+        ]
+      ],
+      "secure_control_findings": [],
+      "performance": {
+        "endpoints": 9,
+        "http_requests": 291,
+        "raw_findings": 32,
+        "scan_seconds_mean": 5.214,
+        "scan_seconds_max": 5.465,
+        "report_generation_seconds_mean": 0.682,
+        "runs": 3
+      },
+      "errors": []
+    },
+    "two_identities": {
+      "metrics": [
+        {
+          "category": "API1:2023",
+          "tp": 2,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        {
+          "category": "API2:2023",
+          "tp": 4,
+          "fp": 1,
+          "fn": 2,
+          "precision": 0.8,
+          "recall": 0.667,
+          "f1": 0.727
+        },
+        {
+          "category": "API3:2023",
+          "tp": 3,
+          "fp": 0,
+          "fn": 1,
+          "precision": 1.0,
+          "recall": 0.75,
+          "f1": 0.857
+        },
+        {
+          "category": "API4:2023",
+          "tp": 8,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1.0,
+          "recall": 1.0,
+          "f1": 1.0
+        },
+        {
+          "category": "API8:2023",
+          "tp": 2,
+          "fp": 0,
+          "fn": 1,
+          "precision": 1.0,
+          "recall": 0.667,
+          "f1": 0.8
+        },
+        {
+          "category": "ALL",
+          "tp": 19,
+          "fp": 1,
+          "fn": 4,
+          "precision": 0.95,
+          "recall": 0.826,
+          "f1": 0.884
+        }
+      ],
+      "deterministic_across_runs": true,
+      "false_positives": [
+        [
+          "API2:2023",
+          "GET",
+          "/api/status"
+        ]
+      ],
+      "false_negatives": [
+        [
+          "API2:2023",
+          "GET",
+          "/api/admin/users"
+        ],
+        [
+          "API2:2023",
+          "POST",
+          "/api/auth/login"
+        ],
+        [
+          "API3:2023",
+          "GET",
+          "/api/admin/users"
+        ],
+        [
+          "API8:2023",
+          "GET",
+          "/api/debug"
+        ]
+      ],
+      "secure_control_findings": [],
+      "performance": {
+        "endpoints": 9,
+        "http_requests": 285,
+        "raw_findings": 32,
+        "scan_seconds_mean": 5.802,
+        "scan_seconds_max": 7.783,
+        "report_generation_seconds_mean": 0.275,
+        "runs": 3
+      },
+      "errors": []
+    }
+  }
+}

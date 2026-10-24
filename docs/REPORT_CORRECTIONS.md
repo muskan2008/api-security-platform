@@ -20,8 +20,8 @@ Remove stale "~70% complete" wording, but do not replace it with an unqualified
 Separate feature delivery from empirical effectiveness.
 
 The local runtime is Python 3.14; container/CI configuration targets Python 3.12
-and Node 20. Do not claim verified support for Python 3.8/3.9. A declared CI job
-is not evidence of an executed remote workflow; this workspace has no Git remote.
+and Node 20. Do not claim verified support for Python 3.8/3.9. The Jenkins pipelines
+(build → deploy → scan, and platform test → deploy) run on Azure from the GitHub repository.
 
 ## 2. Correct OWASP terminology
 
@@ -92,16 +92,16 @@ variance when expanding the experimental evaluation.
 
 ## 5. Testing and deployment evidence
 
-- Backend: **157 passing pytest tests**, including parser, security helpers,
+- Backend: **149 passing pytest tests**, including parser, security helpers,
   detectors, persistence/ownership, reports, webhooks, history, migrations, auth
   lifecycle, resource/network policy, Jenkins publishing/report downloads and
   error paths. Seven additional live
   PostgreSQL worker/concurrency tests passed separately.
-- Frontend: **13 passing Jest tests** and a successful container production build.
+- Frontend: **18 passing Jest tests** and a successful container production build.
   This is limited component coverage, not exhaustive UI/browser testing.
 - Podman: four services (API, frontend, database, intentionally vulnerable target).
   Deployed smoke test checks the nginx proxy, login, real network scans, reports,
-  history/compare and CI quality gate. See [handoff](../HANDOFF.md) for final status.
+  history/compare and CI quality gate. See the [README](../README.md) for the current deployment.
 - Persistence must be evidenced across container recreation, not just separate
   SQLAlchemy sessions. PostgreSQL/report volumes retain completed records.
 - Invalid bootstrap configuration is logged without seed inputs; database errors
@@ -120,7 +120,7 @@ The demo and production profiles must be distinguished. The hardened profile
 adds DNS/IP pinning, persisted revocable sessions, shared login throttling,
 encrypted durable scan jobs and explicit versioned migrations. Demo-mode
 background scans still do not resume automatically. `create_all` is still not a
-migration mechanism. See [the production runbook](PRODUCTION.md) for implemented
+migration mechanism. See the [README](../README.md) (Azure deployment and CI/CD) for implemented
 controls and the real-host acceptance requirements; do not claim those operational
 requirements are fulfilled by local development tests.
 

@@ -1,0 +1,44 @@
+# Ground truth for the bundled intentionally vulnerable API (vulnerable-api/app.py).
+#
+# Each entry is a (METHOD, path) pair that IS vulnerable for the given OWASP category,
+# derived from reading the source code of vulnerable-api/app.py. Any scanner finding for a
+# (category, endpoint) pair NOT listed under `vulnerable` is counted as a false positive.
+#
+# Granularity: one finding per (category, endpoint); several findings of the same
+# category on the same endpoint are de-duplicated before scoring.
+target: vulnerable-api
+spec: vulnerable-api/openapi.yaml
+
+vulnerable:
+  API1:2023:   # Broken Object Level Authorization
+    - [GET, "/api/users/{user_id}"]          # no ownership check
+    - [GET, "/api/orders/{order_id}"]        # no ownership check
+  API2:2023:   # Broken Authentication
+    - [GET, "/api/users"]                    # sensitive listing without authentication
+    - [GET, "/api/users/{user_id}"]          # Authorization header ignored
+    - [GET, "/api/orders/{order_id}"]        # Authorization header ignored
+    - [GET, "/api/debug"]                    # debug data without authentication
+    - [GET, "/api/admin/users"]              # any X-Admin-Token value is accepted
+    - [POST, "/api/auth/login"]              # predictable tokens, no lockout / brute-force protection
+  API3:2023:   # Broken Object Property Level Authorization (excessive data exposure)
+    - [GET, "/api/users"]                    # SSN
+    - [GET, "/api/users/{user_id}"]          # password, SSN, credit card, salary, api_key
+    - [GET, "/api/debug"]                    # secret_key, internal paths
+    - [GET, "/api/admin/users"]              # plaintext passwords
+  API4:2023:   # Unrestricted Resource Consumption (no rate limiting)
+    - [POST, "/api/auth/login"]
+    - [GET, "/api/users"]
+    - [GET, "/api/users/{user_id}"]
+    - [GET, "/api/orders/{order_id}"]
+    - [POST, "/api/search"]
+    - [GET, "/api/status"]
+    - [GET, "/api/debug"]
+    - [GET, "/api/admin/users"]
+  API8:2023:   # Security Misconfiguration (injection, verbose errors, debug exposure)
+    - [POST, "/api/auth/login"]              # SQL injection
+    - [POST, "/api/search"]                  # SQL injection + verbose DB error
+    - [GET, "/api/debug"]                    # debug endpoint exposed
+
+# Secure by design (negative control). Any finding on this endpoint is a false positive.
+secure_controls:
+  - [GET, "/api/secure/orders/{order_id}"]   # auth + ownership + rate limiting + minimal data
