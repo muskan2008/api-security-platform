@@ -8,13 +8,13 @@ JSON/HTML/PDF reports. A Jenkins pipeline stage sends the YAML to the platform a
 dashboard and test-result URLs.
 
 ```text
-Jenkins: Checkout → Build → API Security Scan
-                              │ POST /api/v1/webhook/jenkins/upload  (YAML + target URL + API key)
-                              ▼
-                     Platform scans the deployed API
-                              │ returns links.dashboard and links.test_results
-                              ▼
-Jenkins prints the URLs, shows "Test Results", archives the reports
+Jenkins: Checkout → Build → Deploy to test → API Security Scan
+                                               │ POST /api/v1/webhook/jenkins/upload  (YAML + target URL + API key)
+                                               ▼
+                                      Platform scans the deployed API
+                                               │ returns links.dashboard and links.test_results
+                                               ▼
+                 Jenkins prints the URLs, shows "Test Results", archives the reports
 ```
 
 ## 1. Run the platform (containers)
@@ -67,6 +67,30 @@ The core call of the stage:
 curl -H "X-API-Key: $ASP_API_KEY" -F spec_file=@openapi.yaml -F target_url=http://vulnerable-api:8001 \
      $PLATFORM_URL/api/v1/webhook/jenkins/upload
 ```
+
+## Azure deployment and CI/CD
+
+Everything runs on Azure Container Apps (Central India) and is described in Terraform:
+
+| Folder | Creates |
+|---|---|
+| [infra/jenkins](infra/jenkins) | Jenkins (image with Azure CLI + Terraform, [image/Containerfile](infra/jenkins/image/Containerfile)), its file share, a managed identity with deploy rights, and the storage container holding the platform's Terraform state |
+| [infra/platform](infra/platform) | Container registry, PostgreSQL, the platform app (dashboard + API) and the `vulnerable-api` test environment |
+
+Initial setup (once, from a PC with Azure CLI + Terraform): `terraform apply` in `infra/platform`,
+then in `infra/jenkins`. After that, **every push to `main` deploys automatically** (Jenkins polls
+GitHub every 5 minutes):
+
+| Jenkins job | Pipeline | Stages |
+|---|---|---|
+| `platform-deploy` | [infra/platform/Jenkinsfile](infra/platform/Jenkinsfile) | backend tests → `terraform plan` → `terraform apply` (changed images are rebuilt in Azure, the API migrates the database on start) → smoke test |
+| `developer-api-project` | [Jenkinsfile](Jenkinsfile) | build → deploy the developer project to its test environment (`az acr build` + `az containerapp update`) → API security scan |
+
+Jenkins signs in to Azure with its managed identity (`az login --identity`), so no cloud secrets are
+stored in Jenkins. The identity may only change the platform resource group, the Container Apps
+environment and the Terraform state. Images are tagged with a hash of their source, so unchanged
+code is neither rebuilt nor redeployed. To run Terraform locally use the same commands; state is
+shared through Azure Storage (Azure AD login).
 
 ## 3. Organizations, projects and API keys
 
