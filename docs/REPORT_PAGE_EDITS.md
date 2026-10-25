@@ -610,12 +610,13 @@ Section 10 (Conclusions).
 
 ## Screenshots to insert (suggested places)
 
-| Where | Screenshot |
-|---|---|
-| Section 6.15 (architecture) | Architecture diagram (GitHub → Jenkins → Azure → platform → PostgreSQL) |
-| Section 6.27 (reporting) | One page of the PDF report, and the Jenkins "Test Results" page |
-| Section 6.38 | Dashboard: scan results page and the Projects tab |
-| Section 6.40 | History tab comparing the scan before fixes (32 findings) with the scan after fixes (15 findings) |
-| Annexure-3 | Jenkins pipeline stage view: Build → Deploy to test → API Security Scan |
+| Where | Screenshot | Ready-made file in `docs/report-figures/` |
+|---|---|---|
+| Section 6.15 (architecture) | Architecture and Azure deployment diagrams | `fig_architecture_layers.png`, `fig_azure_deployment.png` |
+| Section 6.27 (reporting) | One page of the PDF report, the HTML report, and the Jenkins "Test Results" page | `report_pdf_p1.png`, `report_html.png` (Jenkins: take it yourself) |
+| Section 6.38 | Dashboard: new scan, results and the Projects tab | `ui_new_scan.png`, `ui_results_before.png`, `ui_projects.png` |
+| Section 6.40 | Benchmark chart; before/after comparison (32 → 15 findings) | `fig_benchmark.png`, `ui_compare.png`, `fig_before_after.png` |
+| Section 5 | Gantt chart | `fig_gantt.png` |
+| Annexure-3 | Jenkins pipeline stage view: Build → Deploy to test → API Security Scan | `fig_cicd_pipelines.png` (Jenkins screenshot: take it yourself) |
 
 Do not include passwords, API keys or the Azure subscription ID in screenshots.
