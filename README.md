@@ -92,6 +92,33 @@ environment and the Terraform state. Images are tagged with a hash of their sour
 code is neither rebuilt nor redeployed. To run Terraform locally use the same commands; state is
 shared through Azure Storage (Azure AD login).
 
+### Pause and resume (stop Azure costs without losing data)
+
+Stopped container apps and a stopped database cost nothing for compute; storage, the database disk and
+the two Basic container registries still cost a few dollars a month. Run these with the Azure CLI.
+
+```powershell
+$sub = az account show --query id -o tsv
+function Set-App($rg, $app, $action) {
+  az rest --method post -o none --url "https://management.azure.com/subscriptions/$sub/resourceGroups/$rg/providers/Microsoft.App/containerApps/$app/${action}?api-version=2024-03-01"
+}
+
+# Pause: Jenkins first (so it cannot redeploy), then the apps, then the database
+Set-App aspjenkins-rg aspjenkins-app stop
+Set-App aspplatform-rg aspplatform-app stop
+Set-App aspplatform-rg vulnerable-api stop
+az postgres flexible-server stop -g aspplatform-rg -n aspplatform-db-859b7e
+
+# Resume: database first (the API runs migrations on start), then the apps, Jenkins last
+az postgres flexible-server start -g aspplatform-rg -n aspplatform-db-859b7e
+Set-App aspplatform-rg aspplatform-app start
+Set-App aspplatform-rg vulnerable-api start
+Set-App aspjenkins-rg aspjenkins-app start
+```
+
+Azure starts a stopped PostgreSQL server again automatically after **7 days**; if the pause is longer,
+run the `az postgres flexible-server stop` line again each week.
+
 ## 3. Organizations, projects and API keys
 
 The platform is multi-tenant. In the dashboard's **Projects** tab:
