@@ -384,19 +384,70 @@ Login is with email/password → JWT token (valid 60 minutes).
 | Injection | 2 | 0 | 1 | 1.000 | 0.667 | 0.800 |
 | **Overall** | **19** | **1** | **4** | **0.950** | **0.826** | **0.884** |
 
-**Formulas (be ready to calculate):**
-- Precision = TP / (TP + FP) = 19 / 20 = **0.950** → "of what we reported, 95% was real"
-- Recall = TP / (TP + FN) = 19 / 23 = **0.826** → "we found 83% of the real problems"
-- F1 = 2 × P × R / (P + R) = **0.884** → balance of both
+### Precision, recall and F1 explained simply
 
-**The 1 false positive:** `GET /api/status` reported as "no authentication" – but it is intentionally public.
-**The 4 false negatives:** auth weakness on login, auth + data exposure on the admin endpoint (it only checks
-that the admin header *exists* – our detector doesn't try fake admin headers), and the debug endpoint
-(a misconfiguration, not injection).
-**Secure control endpoint:** 0 findings – good sign for precision.
+We already knew the **23 real vulnerabilities** in the test API, so we could check the scanner's answers:
 
-**Why no "accuracy %"?** Accuracy needs true negatives (correctly saying "safe"), which we didn't measure as a
-population. Precision/recall are the right metrics for detection tools.
+| Result | Count | Meaning |
+|---|---|---|
+| ✅ True positives (TP) | **19** | Real vulnerabilities the scanner correctly found |
+| ❌ False positives (FP) | **1** | The scanner raised an alarm, but it was not a real problem |
+| ⚠️ False negatives (FN) | **4** | Real vulnerabilities the scanner missed |
+
+So the scanner raised **20 alarms** (19 correct + 1 wrong), and there were **23 real problems**
+(19 found + 4 missed).
+
+**1. Precision = 0.950 (95%) – "When it raises an alarm, how often is it right?"**
+
+```
+Precision = TP / (TP + FP) = 19 / (19 + 1) = 19 / 20 = 0.950
+```
+
+Out of 20 alarms, 19 were real. When the scanner says "this is vulnerable", you can trust it 95% of the time.
+This matters in Jenkins: a false alarm fails a build for no reason, and too many of them make developers stop
+trusting the tool.
+The 1 false alarm: `GET /api/status` was reported as "no login needed", but it is intentionally public.
+
+**2. Recall = 0.826 (83%) – "Of all the real problems, how many did it find?"**
+
+```
+Recall = TP / (TP + FN) = 19 / (19 + 4) = 19 / 23 = 0.826
+```
+
+There were 23 real vulnerabilities and it found 19, so it catches about 83% of the real problems.
+The 4 misses:
+- weak authentication on the login endpoint
+- the admin endpoint accepts any value in its admin header (our detector doesn't try fake admin headers)
+- the data that admin endpoint exposes
+- the debug endpoint's configuration leak (a misconfiguration, not injection)
+
+**3. F1 = 0.884 (88%) – one number that combines both**
+
+```
+F1 = 2 × Precision × Recall / (Precision + Recall)
+   = 2 × 0.950 × 0.826 / (0.950 + 0.826)
+   = 1.5694 / 1.776
+   = 0.884
+```
+
+F1 is a kind of average that **punishes imbalance**: a tool can't score well by being good at only one of
+the two. For example, a tool that flags everything has 100% recall but very low precision, so its F1 is low.
+
+**Simple analogy – an airport metal detector:**
+- *Precision:* when it beeps, is there really metal? (Few false beeps = high precision.)
+- *Recall:* of everyone carrying metal, how many made it beep? (Few missed = high recall.)
+- *F1:* an overall score for how good the detector is.
+
+**Secure control endpoint:** 0 findings on the correctly secured endpoint, which supports the high precision.
+
+**Targets:** precision ≥ 0.90 and recall ≥ 0.75. Both were met.
+
+**How to say it in the viva:**
+> "Precision 0.95 means 95% of what we report is a real vulnerability, so builds don't fail for nothing.
+> Recall 0.83 means we find 83% of the real vulnerabilities. F1 0.88 combines both."
+
+**Why no "accuracy %"?** Accuracy also needs the number of "correctly said safe" cases (true negatives),
+which we didn't measure as a separate group. For detection tools, precision and recall are the standard measures.
 
 ### Performance
 - About **290 HTTP requests** per scan of 9 endpoints, **5–6 seconds**, reports **< 1 second**.
