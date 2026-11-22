@@ -1,0 +1,660 @@
+# Project Guide – API Security Testing Platform (in simple words)
+
+A study guide for the viva and interviews. It explains what the project does, how each part works, why
+each decision was made, and the questions you are likely to be asked, with answers.
+
+---
+
+## 1. The project in one minute
+
+**What is it?** A website (platform) that automatically checks APIs for security holes.
+
+**How does it work?** A developer gives the platform two things:
+1. The API's **OpenAPI/Swagger file** – a document that lists every endpoint of the API
+   (for example `GET /api/users/{id}`), its inputs and whether it needs a login.
+2. The **address of the running API** (for example `http://vulnerable-api`).
+
+The platform reads the file, creates attack-style tests for every endpoint, sends them to the running API,
+looks at the answers, and reports what is vulnerable, how serious it is, and how to fix it.
+
+**Where does it run?** On Microsoft Azure (cloud). Jenkins runs it automatically on every code change:
+*build → deploy → security scan*. If serious problems are found, the build is marked **UNSTABLE**.
+
+**Key results:** precision **0.950**, recall **0.826**, F1 **0.884** on a test API with 23 known
+vulnerabilities. A scan of 9 endpoints takes about **5–6 seconds**. After fixing the test API, findings
+dropped from **32 to 15** and critical findings from **5 to 0**.
+
+**Elevator pitch (say this first):**
+> "APIs are the main target of attackers today, but security testing of APIs is usually manual and late.
+> I built a cloud platform that reads an API's OpenAPI file, automatically tests it for the most common
+> OWASP API vulnerabilities on every build, and gives developers a clear report and a pass/fail decision
+> in Jenkins."
+
+---
+
+## 2. Basic concepts (know these definitions)
+
+| Term | Simple meaning |
+|---|---|
+| **API** | A way for programs to talk to each other. A mobile app asks the server's API for data. |
+| **REST API** | The most common API style. Uses URLs (`/api/orders/5`) and HTTP methods (GET, POST, PUT, DELETE). |
+| **Endpoint** | One URL + method of an API, e.g. `GET /api/users/{id}`. |
+| **OpenAPI / Swagger** | A YAML/JSON file describing all endpoints, parameters, request bodies and security of an API. Swagger is the old name (version 2); OpenAPI is version 3. |
+| **OWASP** | Open Worldwide Application Security Project – a non-profit that publishes security guidance. |
+| **OWASP API Security Top 10** | The list of the 10 most common API security risks. Latest edition: 2023. |
+| **Vulnerability** | A weakness an attacker can use. |
+| **Finding** | One vulnerability reported by the scanner. |
+| **Severity** | How serious a finding is: critical, high, medium, low. |
+| **CWE** | Common Weakness Enumeration – a standard ID for each type of weakness (e.g. CWE-89 = SQL injection). |
+| **CVSS** | Common Vulnerability Scoring System – a score from 0 to 10 for severity. |
+| **DAST** | Dynamic Application Security Testing – testing a *running* app from outside, like an attacker. This project is DAST. |
+| **SAST** | Static testing – reading source code without running it. This project is *not* SAST. |
+| **JWT** | JSON Web Token – a signed token that proves who you are after login. |
+| **CI/CD** | Continuous Integration / Continuous Delivery – automatically build, test and deploy on every code change. |
+| **DevSecOps** | Adding security checks into the CI/CD pipeline. |
+| **Quality gate** | A rule that fails the build when serious findings exist. |
+| **Container** | A packaged app with everything it needs, so it runs the same everywhere. |
+| **Podman** | A tool to build and run containers (like Docker, but no background daemon). |
+| **Terraform** | Infrastructure as code – you describe cloud resources in files and Terraform creates them. |
+| **Jenkins** | An automation server that runs pipelines (build, test, deploy). |
+| **False positive (FP)** | The tool says "vulnerable" but it is not. |
+| **False negative (FN)** | The tool misses a real vulnerability. |
+| **True positive (TP)** | The tool correctly reports a real vulnerability. |
+
+---
+
+## 3. The problem and why it matters
+
+- Modern apps (mobile, web, partner integrations) all talk through APIs. Each endpoint exposes real data.
+- Most API breaches are simple mistakes from the OWASP list – e.g. changing `/orders/5` to `/orders/6`
+  and seeing someone else's order.
+- In most companies:
+  1. Security testing is **manual** (a specialist uses Burp Suite).
+  2. It happens **late**, just before release, and not on every change.
+  3. Generic scanners don't read the API spec, and their reports are hard for developers to understand.
+- **Goal of the project:** automatic, spec-driven API security testing on every build, with clear reports,
+  available in the cloud for many teams, and only allowed against systems you own.
+
+---
+
+## 4. Objectives (O1–O7)
+
+| # | Objective | Achieved? |
+|---|---|---|
+| O1 | Study OWASP, NIST and 8 existing tools; find gaps | Yes |
+| O2 | Generate security tests from OpenAPI 3 / Swagger 2 files | Yes |
+| O3 | Build 5 detectors: BOLA, Authentication, Data exposure, Rate limiting, Injection | Yes |
+| O4 | Dashboard + PDF/HTML/JSON/JUnit reports | Yes |
+| O5 | Jenkins integration with an automatic quality gate | Yes |
+| O6 | Deploy on Azure, support many organizations securely | Yes |
+| O7 | Measure accuracy: precision ≥ 0.90, recall ≥ 0.75 | Yes (0.950 / 0.826) |
+
+---
+
+## 5. OWASP API Security Top 10 (2023) and what we cover
+
+| ID | Name | Simple meaning | Our coverage |
+|---|---|---|---|
+| API1 | Broken Object Level Authorization (BOLA) | You can read someone else's object by changing its ID | **Covered** |
+| API2 | Broken Authentication | Login/tokens can be bypassed or are weak | **Covered** |
+| API3 | Broken Object Property Level Authorization | API returns (or lets you change) fields you shouldn't see/change | **Partly** – we check sensitive data in responses, not "mass assignment" |
+| API4 | Unrestricted Resource Consumption | No limits on requests, sizes, cost | **Partly** – we check rate limiting only |
+| API5 | Broken Function Level Authorization | Normal user can call admin functions | Not covered (future) |
+| API6 | Unrestricted Access to Sensitive Business Flows | Abusing business flows, e.g. bots buying all tickets | Not covered |
+| API7 | Server Side Request Forgery (SSRF) | Making the server call internal URLs | Not covered (future) |
+| API8 | Security Misconfiguration | Bad settings, verbose errors, missing headers | **Partly** – verbose errors only |
+| API9 | Improper Inventory Management | Old/forgotten API versions | Not covered |
+| API10 | Unsafe Consumption of APIs | Trusting third-party APIs blindly | Not covered |
+
+**Important trick question – "Why is injection labelled API8?"**
+In the **2019** OWASP list, API8 was **Injection**. In the **2023** list, API8 is **Security
+Misconfiguration** and injection is no longer its own category. Our injection detector keeps the API8 label
+for continuity, and we always name the CWE IDs (CWE-89 SQL, CWE-943 NoSQL, CWE-78 OS command) so we don't
+overclaim.
+
+**"Why is it called 'Partly'?"** We test the most common weakness in that category, not every weakness
+OWASP lists under it.
+
+---
+
+## 6. Architecture (how the system is built)
+
+```
+ Browser (React dashboard)            Jenkins / CLI / GitHub / GitLab
+            │                                     │
+            └──────────── HTTPS ──────────────────┘
+                              │
+                     FastAPI backend (/api/v1)
+       ┌──────────┬──────────┼───────────┬───────────┐
+     Auth      Scans      Webhooks     History     Tenancy (orgs, projects, keys)
+                              │
+                OpenAPI parser → Scanner → 5 Detectors
+                              │
+                Reports (PDF, HTML, JSON, JUnit XML)
+                              │
+                     PostgreSQL database
+```
+
+**Layers (top to bottom):**
+1. **Presentation** – React 18 + Material-UI web dashboard.
+2. **API** – FastAPI (Python) REST API, about 50 operations, under `/api/v1`.
+3. **Services** – scan service, job queue, tenancy rules (roles, keys, quotas, verified targets).
+4. **Parser** – reads OpenAPI 3 / Swagger 2 and builds a list of endpoints.
+5. **Scanner + detectors** – sends test requests and analyses answers.
+6. **Reporting** – PDF, HTML, JSON, JUnit XML.
+7. **Data** – PostgreSQL 16 through SQLAlchemy; schema changes with Alembic migrations.
+
+**Technology choices and why:**
+
+| Technology | Why |
+|---|---|
+| Python + FastAPI | Fast to develop, async (can send many requests at once), auto-generates its own OpenAPI docs |
+| httpx (async HTTP) | Sends many test requests in parallel without blocking |
+| PostgreSQL | Reliable, free, managed version on Azure |
+| SQLAlchemy + Alembic | Database access + safe, versioned schema upgrades |
+| React + Material-UI | Popular, component-based UI; ready-made professional components |
+| ReportLab | Generates PDF reports in Python |
+| Podman | Docker was not available; Podman runs the same container files |
+| Azure Container Apps | Runs containers without managing servers; HTTPS built in |
+| Terraform | Whole cloud setup is code – can be recreated any time |
+| Jenkins | Widely used CI server; common in companies like Thales |
+
+---
+
+## 7. How one scan works (step by step)
+
+1. **Input** – the OpenAPI file + target URL arrive (from dashboard, Jenkins, webhook or CLI).
+2. **Authorize** – the target host must be on the server **allow-list**; with a project API key it must also
+   be a **verified target** of that organization, and the monthly **quota** must not be used up.
+3. **Parse** – the parser lists every endpoint, its parameters (path, query, header, body), body schema
+   and whether it needs authentication.
+4. **Generate** – for every endpoint and every enabled detector a "test context" is prepared.
+5. **Execute** – detectors send HTTP requests in parallel (max 5 endpoints at once by default, 30-second
+   timeout per request).
+6. **Detect** – each detector checks the answers and creates findings.
+7. **Report** – findings are saved with counts per severity; reports are generated; the quality gate is
+   evaluated; results show in the dashboard.
+
+**Every finding contains:** detector name, OWASP category, severity, title, description, endpoint and
+method, evidence (with secrets hidden), remediation advice, CWE, CVSS score, confidence, time.
+
+---
+
+## 8. The five detectors (what they actually do)
+
+### 8.1 BOLA detector (API1)
+*Problem:* user A can see user B's data by changing an ID in the URL.
+
+What it does:
+1. Finds ID parameters in the path, like `{user_id}` or `{order_id}`.
+2. Calls the endpoint **without any login** → if data comes back, "Unauthenticated access" (High, CWE-306).
+3. With user A's token, **changes the ID** (1 → 2, 3 …) → if other objects come back, "Potential BOLA"
+   (Critical, CWE-639).
+4. With **two identities**: asks for A's object using **B's token** → if it works, "Cross-user access"
+   (Critical, CWE-639).
+
+*Example:* `GET /api/orders/3` returned John's order to Admin → BOLA.
+
+### 8.2 Authentication detector (API2)
+1. Calls protected endpoints with **no token** → should get 401.
+2. Sends **invalid/garbage tokens** → should get 401 (CWE-287).
+3. Sends a JWT with **`alg: none`** (unsigned token) → a known attack; must be rejected (CWE-347).
+4. Tries **bypass headers** like `X-Forwarded-For: 127.0.0.1`, `X-Original-URL: /admin` (CWE-290).
+5. On login endpoints, tries **weak passwords** like `admin/admin123` (CWE-521).
+
+Endpoint declared as protected but open → **High**. Not declared → **Medium** (may be intentionally public).
+
+### 8.3 Data exposure detector (API3)
+1. Looks at JSON responses for **sensitive field names**: password, secret, api_key, token, credit_card,
+   cvv, ssn (High), email, phone, address, date_of_birth, salary, bank_account (Medium).
+2. Looks for **sensitive value patterns** using regex: credit-card numbers, SSN `123-45-6789`, JWTs,
+   long API keys.
+3. Triggers errors to find **verbose error messages** – stack traces, SQL text (CWE-209).
+4. **Redacts** (hides) the sensitive values before saving evidence, so the report itself doesn't leak data.
+
+### 8.4 Rate limiting detector (API4)
+1. Sends a **burst of 20 requests** quickly.
+2. If none is blocked (no HTTP 429 "Too Many Requests") → "Missing rate limiting" (High, CWE-770).
+3. If blocking happens only very late → "Weak rate limiting" (Medium).
+4. If no `X-RateLimit-*` headers → "Missing rate limit headers" (Low).
+
+It is deliberately small – it checks that a limit exists; it is **not** a DoS/load test.
+
+### 8.5 Injection detector (labelled API8)
+1. Finds inputs: query/path parameters and fields of JSON bodies.
+2. Builds a **complete valid request body** with only one field replaced by the attack payload, so the
+   request isn't rejected by validation before reaching the code.
+3. First sends a **normal (benign) value** to get a **baseline** answer.
+4. Then sends payloads:
+   - **SQL injection** (`' OR '1'='1`, `'`) → reported if the response shows a database error or behaves
+     differently from the baseline (CWE-89).
+   - **NoSQL injection** (`{"$ne": null}`) → reported if more data comes back than the baseline (CWE-943).
+   - **Command injection** (`; echo $((48271*3))`) → reported if `144813` appears in the answer, which can
+     only happen if a shell ran the command (CWE-78).
+5. The **baseline comparison** is the main reason false positives are low.
+
+---
+
+## 9. The test API (vulnerable-api)
+
+A small FastAPI app written for this project with **intentional** vulnerabilities, so we know the correct
+answers in advance:
+
+| Endpoint | Vulnerability |
+|---|---|
+| `POST /api/auth/login` | SQL injection, no rate limit, predictable tokens |
+| `GET /api/users/{id}` | BOLA, returns password, SSN, credit card |
+| `GET /api/orders/{id}` | BOLA |
+| `GET /api/users` | No login needed, exposes SSN |
+| `POST /api/search` | SQL injection + verbose DB error |
+| `GET /api/status` | No rate limit |
+| `GET /api/debug` | Exposes secret key and config |
+| `GET /api/admin/users` | Any value of admin header accepted, returns passwords |
+| `GET /api/secure/orders/{id}` | **Correctly secured** – used as a "control"; any finding here is a false positive |
+
+A setting `FIXED_VULNERABILITIES=sqli,data_exposure,bola` turns on fixes for SQL injection, data exposure
+and BOLA – used to demonstrate the before/after improvement. Azure runs with these fixes on; tests and the
+benchmark use the vulnerable version.
+
+---
+
+## 10. Reports
+
+| Format | Who uses it | Contents |
+|---|---|---|
+| **PDF** | Managers, auditors | Scan info, executive summary, OWASP coverage, findings with evidence and fixes |
+| **HTML** | Developers | Same, with colours, navigation, collapsible findings |
+| **JSON** | Other tools | Full machine-readable result |
+| **JUnit XML** | Jenkins / CI | One test suite per OWASP category, one test case per endpoint; a finding = failed test. Shows in Jenkins "Test Results" like unit tests. |
+
+---
+
+## 11. Dashboard (web UI)
+
+Five tabs:
+1. **New Scan** – upload spec, enter target URL, optional test tokens (identity A/B), choose detectors.
+2. **Scans** – list of your scans with status.
+3. **Results** – severity counts, findings table, details, download reports.
+4. **History** – statistics, trend chart, list; select two scans and **Compare** → shows **new / fixed /
+   unchanged** findings (matched by OWASP category + endpoint + title).
+5. **Projects** – organizations, projects, API keys, scan targets, members.
+
+Login is with email/password → JWT token (valid 60 minutes).
+
+---
+
+## 12. Multi-tenancy (many companies on one platform)
+
+- **Organization** = a customer company. Users are **members** with a **role**:
+  - owner / admin – manage projects, keys, targets, members
+  - member – see scans
+  - viewer – read only
+- **Project** = one application/pipeline, with its own quality-gate threshold (e.g. fail on "high").
+- **Project API key** – used by Jenkins/CI instead of a password. Format `asp_<prefix>_<secret>`.
+  - Shown **only once** when created.
+  - Stored only as a **SHA-256 hash** (like a password) – even the database can't reveal it.
+  - Can be **revoked** any time; "last used" time is recorded.
+  - Can only create/read scans of **its own project**.
+- **Verified scan targets** – to stop people using the platform to attack others' websites, an organization
+  must **prove it owns a host** before scanning it:
+  - put a token in a **DNS TXT record** `_asp-verification.<host>`, or
+  - serve it at `https://<host>/.well-known/asp-verification.txt`, or
+  - a platform admin approves it (for internal hosts like `vulnerable-api`).
+- **Monthly quota** – default 500 scans per organization (HTTP 429 after that).
+- Other organizations' scans return **404 Not Found** (not 403), so even scan IDs are not revealed.
+
+---
+
+## 13. Security of the platform itself
+
+| Area | What we do |
+|---|---|
+| Passwords | Hashed with **bcrypt** |
+| Login | JWT tokens (60 min) linked to server sessions that can be revoked |
+| Brute force | Max **5 failed logins per 5 minutes** |
+| Authorization | Users see only their scans / their organization's scans |
+| Outbound safety | Only http/https, no credentials in URLs, only allow-listed hosts/ports |
+| Evidence | Secrets redacted before saving; queued job data encrypted at rest |
+| Input limits | Max request 6 MB, spec file 5 MB |
+| Webhooks | GitHub HMAC-SHA256 signature, GitLab secret token, constant-time comparison |
+| Cloud access | Jenkins uses an **Azure managed identity** – no passwords stored; least privilege |
+| Network | Test API is internal-only; HTTPS for the dashboard; TLS to the database |
+
+---
+
+## 14. CI/CD with Jenkins
+
+### Pipeline 1 – Developer project (`Jenkinsfile`), runs on every push
+1. **Checkout** from GitHub (Jenkins polls every 5 minutes).
+2. **Build** – (in the demo, checks the spec file exists).
+3. **Deploy to test** – builds the app's container image in **Azure Container Registry** (tag = hash of the
+   code, so unchanged code isn't rebuilt), updates the Container App, waits until the new version answers.
+4. **API Security Scan** – uploads the OpenAPI file with the **project API key** using `curl`, polls status,
+   downloads result + JUnit + reports.
+5. **Quality gate** – findings at/above threshold (default high) → **UNSTABLE**; scan couldn't run → **FAILED**.
+6. Publishes **JUnit Test Results** and archives reports; prints the dashboard link.
+
+### Pipeline 2 – Platform itself (`infra/platform/Jenkinsfile`)
+1. **Test** – runs the 149 backend tests (pytest). Fail → no deploy.
+2. **Plan** – `terraform plan` (shows what will change).
+3. **Deploy** – `terraform apply`; only changed images are rebuilt; the API runs database migrations when it starts.
+4. **Smoke test** – checks `/api/v1/ready` and the dashboard.
+
+**Other CI options:** GitHub webhook, GitLab webhook, generic webhook, and a Python CLI
+(`cli/asp.py`) with exit codes **0 = pass, 2 = gate failed, 1 = error**.
+
+---
+
+## 15. Cloud deployment (Azure)
+
+| Resource | Purpose |
+|---|---|
+| Azure Container Apps – `aspplatform-app` | Dashboard (nginx + React) and API (FastAPI) – two containers |
+| Azure Container Apps – `vulnerable-api` | Test application, internal only |
+| Azure Container Apps – `aspjenkins-app` | Jenkins (custom image with Azure CLI + Terraform) |
+| Azure Container Registry | Stores container images; builds them in the cloud |
+| Azure Database for PostgreSQL (B1ms) | Platform data |
+| Storage account | Jenkins home (file share) + Terraform state |
+| Managed identity | Jenkins' Azure login, no secrets |
+
+- Everything is written in **Terraform** (`infra/jenkins`, `infra/platform`).
+- Terraform **state** is kept in Azure Storage so Jenkins and a person can both run it.
+- **Pause/resume** to save money: stop the container apps and the database (see README). PostgreSQL
+  auto-starts after 7 days.
+
+---
+
+## 16. Testing and results
+
+### Automated tests
+- **149 backend tests** (pytest) + 7 extra PostgreSQL-only tests; **18 frontend tests** (Jest).
+- Cover parser, detectors, ownership, reports, CI endpoints, tenancy isolation, migrations, CLI.
+
+### Benchmark (how accuracy was measured)
+- Test API with **23 labelled vulnerabilities** on 9 endpoints + 1 secure control endpoint.
+- Run **3 times × 2 scenarios** (one identity, two identities) – results identical each time.
+- A result is counted per (OWASP category, method, path).
+
+| Category | TP | FP | FN | Precision | Recall | F1 |
+|---|---|---|---|---|---|---|
+| API1 BOLA | 2 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+| API2 Auth | 4 | 1 | 2 | 0.800 | 0.667 | 0.727 |
+| API3 Data | 3 | 0 | 1 | 1.000 | 0.750 | 0.857 |
+| API4 Rate | 8 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+| Injection | 2 | 0 | 1 | 1.000 | 0.667 | 0.800 |
+| **Overall** | **19** | **1** | **4** | **0.950** | **0.826** | **0.884** |
+
+**Formulas (be ready to calculate):**
+- Precision = TP / (TP + FP) = 19 / 20 = **0.950** → "of what we reported, 95% was real"
+- Recall = TP / (TP + FN) = 19 / 23 = **0.826** → "we found 83% of the real problems"
+- F1 = 2 × P × R / (P + R) = **0.884** → balance of both
+
+**The 1 false positive:** `GET /api/status` reported as "no authentication" – but it is intentionally public.
+**The 4 false negatives:** auth weakness on login, auth + data exposure on the admin endpoint (it only checks
+that the admin header *exists* – our detector doesn't try fake admin headers), and the debug endpoint
+(a misconfiguration, not injection).
+**Secure control endpoint:** 0 findings – good sign for precision.
+
+**Why no "accuracy %"?** Accuracy needs true negatives (correctly saying "safe"), which we didn't measure as a
+population. Precision/recall are the right metrics for detection tools.
+
+### Performance
+- About **290 HTTP requests** per scan of 9 endpoints, **5–6 seconds**, reports **< 1 second**.
+- Most requests come from the rate-limit bursts.
+
+### Remediation demo on Azure
+| Severity | Before | After |
+|---|---|---|
+| Critical | 5 | 0 |
+| High | 12 | 4 |
+| Medium | 7 | 3 |
+| Low | 8 | 8 |
+| **Total** | **32** | **15** |
+
+Comparison: **17 fixed, 0 new, 15 unchanged.** The gate still failed (4 high remaining) – correct, because
+some flaws were intentionally left.
+
+---
+
+## 17. Problems faced and how they were solved
+
+| Problem | Solution |
+|---|---|
+| Docker not available on laptop | Used Podman; cloud images built by Azure Container Registry |
+| Injection probes rejected by input validation | Build full valid request bodies with one field replaced |
+| Injection false positives on normal errors | Compare with a benign baseline response |
+| Jenkins on Azure file share: permission errors (scripts, SSH key) | Correct mount options; builds run on local disk |
+| Existing database created before migrations | Migration tool detects the matching version and upgrades safely |
+| Estimated accuracy figures in early draft | Replaced with a measured, repeatable benchmark |
+| Azure CLI log streaming crashed on Windows | Build without log streaming, check status after |
+
+---
+
+## 18. Limitations (be honest – interviewers like this)
+
+1. Only 5 of 10 OWASP categories, 3 of them partly.
+2. Benchmark is one small API written by me → results are indicative, not universal.
+3. No business-logic testing (needs human understanding of the app).
+4. Needs an OpenAPI file; no GraphQL, gRPC, SOAP.
+5. BOLA two-identity test assumes object 1 belongs to user A.
+6. Rate-limit check is small, not a load test.
+7. A clean scan does **not** mean the API is fully secure – it supports, not replaces, a penetration test.
+
+## 19. Future work
+
+- Add API5 (function-level authorization) and API7 (SSRF).
+- Stateful test chains (create → read → update → delete), like RESTler.
+- Machine learning to rank findings and reduce false positives.
+- GraphQL support and API discovery from traffic.
+- Jira / GitHub Issues tickets, Slack/Teams alerts, single sign-on, audit logs.
+- Test on more real-world APIs (e.g. OWASP crAPI, VAmPI).
+
+---
+
+## 20. Comparison with existing tools
+
+| Tool | What it is | Difference from our project |
+|---|---|---|
+| Burp Suite | Manual testing proxy (expert tool) | Ours is automatic and runs in CI |
+| OWASP ZAP | Open-source web scanner | Generic web rules; ours has API-specific detectors like BOLA |
+| Postman | API development / functional testing | Security tests must be scripted by hand |
+| SoapUI | API functional testing | Limited security checks |
+| Acunetix | Commercial web scanner | Paid licence; general web focus |
+| Checkmarx | Enterprise security suite | Heavy, expensive |
+| 42Crunch | API security platform | Strong spec audit; commercial |
+| StackHawk | Developer-first scanner | Based on ZAP engine; commercial |
+
+**Our unique mix:** spec-driven + API-specific checks + Jenkins quality gate + JUnit results + hosted
+multi-tenant + verified targets + open and self-hostable.
+
+---
+
+## 21. Likely interview / viva questions with answers
+
+### About the idea
+**Q: What problem does your project solve?**
+API security testing is manual and late. My platform automates it from the OpenAPI file and runs it on every
+build with a pass/fail gate.
+
+**Q: Why APIs and not normal websites?**
+APIs expose data and actions directly; most modern breaches are API flaws like BOLA, which generic web
+scanners don't detect.
+
+**Q: Who would use it?**
+Development teams (in CI), security teams (dashboard and reports), managers/auditors (PDF reports).
+
+**Q: Is this DAST or SAST?**
+DAST – it tests the running API from outside, like an attacker, without reading the source code.
+
+### OWASP
+**Q: What is BOLA? Give an example.**
+Broken Object Level Authorization – the API doesn't check that the object belongs to the user.
+Example: `GET /api/orders/6` returns another customer's order just by changing the ID.
+
+**Q: How do you detect BOLA?**
+Call without token; change the ID with user A's token; and with two users, ask for A's object using B's token.
+If data comes back where it shouldn't → BOLA.
+
+**Q: What is the difference between BOLA (API1) and BFLA (API5)?**
+BOLA = wrong *object* (other user's order). BFLA = wrong *function* (normal user calls an admin endpoint).
+We cover BOLA; BFLA is future work.
+
+**Q: Why is injection API8 in your project?**
+API8 was Injection in OWASP 2019. In 2023 API8 is Security Misconfiguration. We keep the label for
+continuity but report CWE-89/943/78 to be precise.
+
+**Q: What is the `alg: none` attack?**
+A JWT normally has a signature. If the header says `alg: none`, a badly written server accepts it without
+checking the signature – an attacker can create any token. We send such a token and expect rejection.
+
+**Q: How do you avoid false positives in injection?**
+We first send a normal value (baseline), then the payload. Only a clear difference (DB error, extra data,
+or the math result 144813 for command injection) is reported.
+
+### Design / technology
+**Q: Why FastAPI?**
+Async support (many parallel requests), fast, automatic OpenAPI docs, data validation with Pydantic.
+
+**Q: Why async?**
+Scans send hundreds of HTTP requests; async lets many wait at the same time instead of one by one, so a
+scan finishes in seconds.
+
+**Q: How do you avoid overloading the target API?**
+Limited concurrency (5 endpoints at once, max 10), 30-second timeouts, only 20-request bursts for rate tests.
+
+**Q: Why PostgreSQL?**
+Reliable relational DB, good for scans–findings relationships, managed service on Azure, free.
+
+**Q: What are database migrations?**
+Versioned scripts (Alembic) that change the database structure safely. The API runs them automatically
+when it starts.
+
+**Q: Why Podman instead of Docker?**
+Docker Desktop wasn't available on my machine. Podman uses the same container format (OCI), so the same
+files work with Docker too.
+
+**Q: Why Azure?**
+A subscription was available; Container Apps gives HTTPS, scaling and no servers to manage.
+
+**Q: What is Terraform and why use it?**
+Infrastructure as code. All cloud resources are in files, so the setup is repeatable, reviewable in Git,
+and can be recreated if deleted.
+
+**Q: What is a managed identity?**
+An Azure identity given to Jenkins itself. Jenkins logs in to Azure without any stored password, and it only
+has rights on the platform's resources (least privilege).
+
+### CI/CD
+**Q: How does Jenkins know a scan failed?**
+The platform returns a `gate.passed` value. If false, the pipeline calls `unstable(...)`. JUnit XML shows
+each finding as a failed test.
+
+**Q: What's the difference between UNSTABLE and FAILED?**
+UNSTABLE = scan ran and found serious issues. FAILED = scan could not run (error).
+
+**Q: Why build the image in Azure and not on Jenkins?**
+No Docker/Podman needed on Jenkins; Azure Container Registry builds it close to where it runs.
+
+**Q: How do you avoid rebuilding when nothing changed?**
+The image tag is a hash of the source files. Same code → same tag → skip build and deploy.
+
+**Q: Can other CI tools use it?**
+Yes – GitHub/GitLab webhooks, a generic webhook, and a Python CLI with exit codes 0/1/2.
+
+### Security of the platform
+**Q: How do you stop someone from using your scanner to attack other websites?**
+Server allow-list + verified targets: an organization must prove ownership through DNS TXT or an HTTP file
+before its keys can scan that host.
+
+**Q: How are API keys stored?**
+Only their SHA-256 hash is stored. The key is shown once; if lost, create a new one and revoke the old.
+
+**Q: Why return 404 instead of 403 for other users' scans?**
+403 confirms the scan exists; 404 reveals nothing, so attackers can't discover scan IDs.
+
+**Q: How are passwords stored?**
+bcrypt hashes, plus login throttling (5 failures per 5 minutes).
+
+**Q: Doesn't the report itself leak secrets?**
+No – evidence is redacted (passwords, tokens, SSNs, card numbers hidden) before saving.
+
+### Results
+**Q: What is precision, recall and F1? Calculate them.**
+Precision = 19/20 = 0.950; Recall = 19/23 = 0.826; F1 = 0.884.
+
+**Q: Why is precision more important in CI?**
+False positives break builds for no reason; developers stop trusting the tool. So we tuned for few false
+positives.
+
+**Q: Why is recall lower?**
+Some vulnerabilities need app knowledge (fake admin header) or belong to categories we don't fully cover
+(debug configuration).
+
+**Q: Are your results generalizable?**
+Not fully – one synthetic API, 23 labels. They are indicative. Testing on more APIs is future work.
+
+**Q: How fast is it?**
+About 5–6 seconds for 9 endpoints (~290 requests); reports under 1 second.
+
+**Q: How did you show it helps developers?**
+Fixed 3 vulnerability types, pushed, Jenkins redeployed and rescanned automatically: 32 → 15 findings,
+critical 5 → 0, comparison showed 17 fixed and 0 new.
+
+### General
+**Q: What was the hardest part?**
+Reducing false positives in injection (baseline comparison) and getting the full cloud CI/CD working
+(Jenkins permissions on Azure file share, managed identity, Terraform remote state).
+
+**Q: What would you do differently?**
+Start with a larger, independent benchmark (e.g. crAPI) and add stateful test sequences earlier.
+
+**Q: How is this useful to Thales/your organization?**
+Teams can add one Jenkins stage and get automatic API security checks with a gate, reducing manual
+pentest load and catching common flaws before release.
+
+**Q: Is the tool production-ready?**
+It's a working, tested, deployed prototype. For a commercial product it would need SSO, audit logs, more
+categories and an independent security review.
+
+---
+
+## 22. Key numbers to remember
+
+| Item | Value |
+|---|---|
+| Detectors | 5 |
+| OWASP categories covered | 5 of 10 (2 full, 3 partly) |
+| Benchmark labels | 23 vulnerabilities, 9 endpoints + 1 secure control |
+| Precision / Recall / F1 | 0.950 / 0.826 / 0.884 |
+| TP / FP / FN | 19 / 1 / 4 |
+| Scan time | 5–6 s, ~290 requests |
+| Report time | < 1 s |
+| Remediation | 32 → 15 findings, critical 5 → 0, 17 fixed |
+| Tests | 149 backend + 18 frontend |
+| API operations | ~50 |
+| Report formats | 4 (PDF, HTML, JSON, JUnit) |
+| Concurrency / timeout | 5 (max 10) / 30 s |
+| Rate-limit burst | 20 requests |
+| Login throttling | 5 failures / 5 min |
+| JWT lifetime | 60 min |
+| Monthly scan quota | 500 per organization |
+| Max spec size | 5 MB |
+
+## 23. Where things are in the code
+
+| Folder / file | What it contains |
+|---|---|
+| `backend/app/main.py` | Starts the FastAPI app |
+| `backend/app/api/` | REST endpoints (scans, auth, webhooks, history, tenancy) |
+| `backend/app/parsers/openapi_parser.py` | Reads OpenAPI/Swagger |
+| `backend/app/scanner/scanner.py` | Runs the detectors in parallel |
+| `backend/app/detectors/` | The 5 detectors |
+| `backend/app/reporters/` | PDF, HTML/JSON, JUnit reports |
+| `backend/app/services/` | Scan saving, job queue, tenancy rules |
+| `backend/tests/` | 149 automated tests |
+| `frontend/src/` | React dashboard |
+| `vulnerable-api/` | Intentionally vulnerable test API |
+| `Jenkinsfile` | Build → Deploy → Scan pipeline |
+| `infra/platform/`, `infra/jenkins/` | Terraform for Azure + platform pipeline |
+| `cli/asp.py` | Command-line client |
+| `benchmarks/` | Accuracy benchmark and results |
