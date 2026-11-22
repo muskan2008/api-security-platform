@@ -200,20 +200,47 @@ change. We detect the first (sensitive data exposure). The second, mass assignme
 
 ## 7. How one scan works (step by step)
 
-1. **Input** – the OpenAPI file + target URL arrive (from dashboard, Jenkins, webhook or CLI).
-2. **Authorize** – the target host must be on the server **allow-list**; with a project API key it must also
-   be a **verified target** of that organization, and the monthly **quota** must not be used up.
-3. **Parse** – the parser lists every endpoint, its parameters (path, query, header, body), body schema
-   and whether it needs authentication.
-4. **Generate** – for every endpoint and every enabled detector a "test context" is prepared.
-5. **Execute** – detectors send HTTP requests in parallel (max 5 endpoints at once by default, 30-second
-   timeout per request).
-6. **Detect** – each detector checks the answers and creates findings.
-7. **Report** – findings are saved with counts per severity; reports are generated; the quality gate is
-   evaluated; results show in the dashboard.
+First, the two "machines" involved – this is where people get confused:
 
-**Every finding contains:** detector name, OWASP category, severity, title, description, endpoint and
-method, evidence (with secrets hidden), remediation advice, CWE, CVSS score, confidence, time.
+| Word | What it means in this project | Example |
+|---|---|---|
+| **Our platform** | The security scanner we built (dashboard + API on Azure). It *sends* the attacks. | `aspplatform-app...azurecontainerapps.io` |
+| **Target API** | The developer's API that is being tested. It *receives* the attacks. | `http://vulnerable-api` |
+| **Host** | Just the *name* (address) of the target API, without the path. | in `http://vulnerable-api/api/users/1` the host is `vulnerable-api` |
+
+Think of it like a **home inspector**: our platform is the inspector, the target API is the house, and the
+host is the house's address.
+
+**The 7 steps:**
+
+1. **Input** – Someone gives our platform two things: the API's OpenAPI file and the address of the
+   target API. (They can do this from the dashboard, Jenkins, a webhook or the CLI.)
+
+2. **Permission check** – Before attacking anything, our platform checks it is *allowed* to:
+   - the target's address must be on our platform's **approved list** (set by us, the platform owner);
+   - if a Jenkins/project key is used, the company must have **proved it owns** that address
+     ("verified target");
+   - the company must not have used up its **monthly scan limit** (500 scans).
+
+   *Why:* so nobody can use our scanner to attack a website they don't own.
+
+3. **Read the file** – The platform reads the OpenAPI file and makes a list of every endpoint, for example
+   `GET /api/users/{id}`, what inputs it takes, and whether it needs a login.
+
+4. **Plan the tests** – For each endpoint, it decides which of the 5 detectors to run on it.
+
+5. **Send the tests** – The detectors send test requests to the target API. To be gentle, it tests at most
+   5 endpoints at the same time, and gives up on a request after 30 seconds.
+
+6. **Check the answers** – Each detector looks at what the target API replied. If the reply shows a problem
+   (e.g. it returned another user's data), it records a **finding**.
+
+7. **Report** – The findings are saved and counted by severity, reports (PDF/HTML/JSON/JUnit) are created,
+   the pass/fail **quality gate** is decided, and everything shows up in the dashboard (and in Jenkins).
+
+**What one finding contains:** which detector found it, OWASP category, severity (critical/high/medium/low),
+title and description, which endpoint, proof (with passwords and tokens hidden), how to fix it, CWE ID,
+CVSS score, how confident we are, and the time.
 
 ---
 
