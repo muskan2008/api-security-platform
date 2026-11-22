@@ -115,6 +115,43 @@ overclaim.
 **"Why is it called 'Partly'?"** We test the most common weakness in that category, not every weakness
 OWASP lists under it.
 
+**What is "mass assignment"? (the part of API3 we don't test)**
+
+API3 has two sides:
+- **Reading** fields you shouldn't see (excessive data exposure). **We test this.**
+- **Writing** fields you shouldn't be allowed to change. This is **mass assignment**. **We don't test it.**
+
+Mass assignment happens when the API takes *all* the fields a user sends and saves them straight into the
+database, without checking which fields the user is allowed to change.
+
+*Example.* A "update my profile" endpoint expects:
+
+```json
+PUT /api/users/5
+{ "name": "Muskan", "email": "muskan@example.com" }
+```
+
+An attacker adds extra fields that only an admin should control:
+
+```json
+PUT /api/users/5
+{ "name": "Muskan", "email": "muskan@example.com", "role": "admin", "is_verified": true, "balance": 100000 }
+```
+
+If the server copies every field into the user record, the attacker just made themselves an **admin**,
+**verified** their account and gave themselves **money**, without hacking anything.
+
+*How to prevent it:* the server should accept only an **allow-list** of fields (e.g. only `name` and
+`email`) and ignore or reject everything else.
+
+*Why we don't test it yet:* to test it safely, the scanner must send write requests (PUT/PATCH), then read
+the object back to see whether a protected field changed, and then undo the change. This needs stateful test
+sequences, which are listed as future work.
+
+**Viva answer:** "API3 has two parts: reading fields you shouldn't see and writing fields you shouldn't
+change. We detect the first (sensitive data exposure). The second, mass assignment, like sending
+`role: admin` in a profile update, needs stateful write-then-read tests, which is future work."
+
 ---
 
 ## 6. Architecture (how the system is built)
