@@ -20,8 +20,8 @@ looks at the answers, and reports what is vulnerable, how serious it is, and how
 **Where does it run?** On Microsoft Azure (cloud). Jenkins runs it automatically on every code change:
 *build → deploy → security scan*. If serious problems are found, the build is marked **UNSTABLE**.
 
-**Key results:** precision **0.950**, recall **0.826**, F1 **0.884** on a test API with 23 known
-vulnerabilities. A scan of 9 endpoints takes about **5–6 seconds**. After fixing the test API, findings
+**Key results:** precision **0.966**, recall **0.903**, F1 **0.933** on a test API with 31 known
+vulnerabilities. A scan of 10 endpoints takes about **5 seconds**. After fixing the test API, findings
 dropped from **32 to 15** and critical findings from **5 to 0**.
 
 **Elevator pitch (say this first):**
@@ -83,11 +83,11 @@ dropped from **32 to 15** and critical findings from **5 to 0**.
 |---|---|---|
 | O1 | Study OWASP, NIST and 8 existing tools; find gaps | Yes |
 | O2 | Generate security tests from OpenAPI 3 / Swagger 2 files | Yes |
-| O3 | Build 5 detectors: BOLA, Authentication, Data exposure, Rate limiting, Injection | Yes |
+| O3 | Build detectors: BOLA, Authentication, Data exposure, Rate limiting, Injection (+ Misconfiguration added later) | Yes |
 | O4 | Dashboard + PDF/HTML/JSON/JUnit reports | Yes |
 | O5 | Jenkins integration with an automatic quality gate | Yes |
 | O6 | Deploy on Azure, support many organizations securely | Yes |
-| O7 | Measure accuracy: precision ≥ 0.90, recall ≥ 0.75 | Yes (0.950 / 0.826) |
+| O7 | Measure accuracy: precision ≥ 0.90, recall ≥ 0.75 | Yes (0.966 / 0.903) |
 
 ---
 
@@ -97,12 +97,12 @@ dropped from **32 to 15** and critical findings from **5 to 0**.
 |---|---|---|---|
 | API1 | Broken Object Level Authorization (BOLA) | You can read someone else's object by changing its ID | **Covered** |
 | API2 | Broken Authentication | Login/tokens can be bypassed or are weak | **Covered** |
-| API3 | Broken Object Property Level Authorization | API returns (or lets you change) fields you shouldn't see/change | **Partly** – we check sensitive data in responses, not "mass assignment" |
-| API4 | Unrestricted Resource Consumption | No limits on requests, sizes, cost | **Partly** – we check rate limiting only |
+| API3 | Broken Object Property Level Authorization | API returns (or lets you change) fields you shouldn't see/change | **Covered (main checks)** – sensitive data in responses **and** mass assignment |
+| API4 | Unrestricted Resource Consumption | No limits on requests, sizes, cost | **Covered (main checks)** – rate limiting, maximum page size, maximum request size |
 | API5 | Broken Function Level Authorization | Normal user can call admin functions | Not covered (future) |
 | API6 | Unrestricted Access to Sensitive Business Flows | Abusing business flows, e.g. bots buying all tickets | Not covered |
 | API7 | Server Side Request Forgery (SSRF) | Making the server call internal URLs | Not covered (future) |
-| API8 | Security Misconfiguration | Bad settings, verbose errors, missing headers | **Partly** – verbose errors only |
+| API8 | Security Misconfiguration | Bad settings, verbose errors, missing headers | **Covered (main checks)** – CORS, security headers, debug/config data, verbose errors (+ injection) |
 | API9 | Improper Inventory Management | Old/forgotten API versions | Not covered |
 | API10 | Unsafe Consumption of APIs | Trusting third-party APIs blindly | Not covered |
 
@@ -112,14 +112,22 @@ Misconfiguration** and injection is no longer its own category. Our injection de
 for continuity, and we always name the CWE IDs (CWE-89 SQL, CWE-943 NoSQL, CWE-78 OS command) so we don't
 overclaim.
 
-**"Why is it called 'Partly'?"** We test the most common weakness in that category, not every weakness
-OWASP lists under it.
+**"Why 'main checks' and not simply 'fully'?"** API3, API4 and API8 used to be "Partly" because we
+tested only one weakness of each. Now each one tests all of its main black-box checks (see below). Some
+parts still need a human or access to the server (for example billing limits for API4, or patch levels and
+TLS settings for API8), so "fully" means "all the checks a black-box scanner can do".
 
-**What is "mass assignment"? (the part of API3 we don't test)**
+| Category | Before | Added |
+|---|---|---|
+| API3 | Sensitive data in responses | **Mass assignment** test (write → read back → undo) |
+| API4 | Rate limiting only | **No maximum page size** (`?limit=100000`) and **no request size limit** (1 MB body) |
+| API8 | Verbose errors only | New **Misconfiguration detector**: permissive **CORS**, missing **security headers**, exposed **debug/config data** |
+
+**What is "mass assignment"?**
 
 API3 has two sides:
 - **Reading** fields you shouldn't see (excessive data exposure). **We test this.**
-- **Writing** fields you shouldn't be allowed to change. This is **mass assignment**. **We don't test it.**
+- **Writing** fields you shouldn't be allowed to change. This is **mass assignment**. **We test this too.**
 
 Mass assignment happens when the API takes *all* the fields a user sends and saves them straight into the
 database, without checking which fields the user is allowed to change.
@@ -144,13 +152,19 @@ If the server copies every field into the user record, the attacker just made th
 *How to prevent it:* the server should accept only an **allow-list** of fields (e.g. only `name` and
 `email`) and ignore or reject everything else.
 
-*Why we don't test it yet:* to test it safely, the scanner must send write requests (PUT/PATCH), then read
-the object back to see whether a protected field changed, and then undo the change. This needs stateful test
-sequences, which are listed as future work.
+*How we test it safely* (on PUT/PATCH endpoints, with a login token):
+1. **Read** the object first (`GET /api/users/1`) and remember its values.
+2. **Write** it back with its current values **plus extra protected fields** that are *not* in the OpenAPI
+   body, e.g. `role: "superuser"`, `salary: 100001`, `is_admin`, `balance`.
+3. **Read again.** If a protected field changed → "Mass Assignment of Privileged Properties" (High, CWE-915).
+4. **Undo:** write the original values back, so the test leaves no damage.
+
+In the test API, `PUT /api/users/{id}` should allow only `email` and `phone`, but it saves `role` and
+`salary` too, so the scanner finds it.
 
 **Viva answer:** "API3 has two parts: reading fields you shouldn't see and writing fields you shouldn't
-change. We detect the first (sensitive data exposure). The second, mass assignment, like sending
-`role: admin` in a profile update, needs stateful write-then-read tests, which is future work."
+change. We detect both: sensitive data in responses, and mass assignment by writing an extra field like
+`role`, reading the object back, and then restoring the original values."
 
 ---
 
@@ -165,7 +179,7 @@ change. We detect the first (sensitive data exposure). The second, mass assignme
        ┌──────────┬──────────┼───────────┬───────────┐
      Auth      Scans      Webhooks     History     Tenancy (orgs, projects, keys)
                               │
-                OpenAPI parser → Scanner → 5 Detectors
+                OpenAPI parser → Scanner → 6 Detectors
                               │
                 Reports (PDF, HTML, JSON, JUnit XML)
                               │
@@ -227,7 +241,7 @@ host is the house's address.
 3. **Read the file** – The platform reads the OpenAPI file and makes a list of every endpoint, for example
    `GET /api/users/{id}`, what inputs it takes, and whether it needs a login.
 
-4. **Plan the tests** – For each endpoint, it decides which of the 5 detectors to run on it.
+4. **Plan the tests** – For each endpoint, it decides which of the 6 detectors to run on it.
 
 5. **Send the tests** – The detectors send test requests to the target API. To be gentle, it tests at most
    5 endpoints at the same time, and gives up on a request after 30 seconds.
@@ -244,7 +258,7 @@ CVSS score, how confident we are, and the time.
 
 ---
 
-## 8. The five detectors (what they actually do)
+## 8. The six detectors (what they actually do)
 
 ### 8.1 BOLA detector (API1)
 *Problem:* user A can see user B's data by changing an ID in the URL.
@@ -274,15 +288,22 @@ Endpoint declared as protected but open → **High**. Not declared → **Medium*
 2. Looks for **sensitive value patterns** using regex: credit-card numbers, SSN `123-45-6789`, JWTs,
    long API keys.
 3. Triggers errors to find **verbose error messages** – stack traces, SQL text (CWE-209).
-4. **Redacts** (hides) the sensitive values before saving evidence, so the report itself doesn't leak data.
+4. **Mass assignment** on PUT/PATCH: read → write extra protected fields (`role`, `salary` …) → read
+   again → restore (High, CWE-915). See section 5.
+5. **Redacts** (hides) the sensitive values before saving evidence, so the report itself doesn't leak data.
 
 ### 8.4 Rate limiting detector (API4)
 1. Sends a **burst of 20 requests** quickly.
 2. If none is blocked (no HTTP 429 "Too Many Requests") → "Missing rate limiting" (High, CWE-770).
 3. If blocking happens only very late → "Weak rate limiting" (Medium).
 4. If no `X-RateLimit-*` headers → "Missing rate limit headers" (Low).
+5. **Page size:** on GET endpoints with a `limit`, `size`, `page_size`, `per_page`… parameter, asks for
+   `100000` items. If accepted → "No Maximum Page Size" (Medium, CWE-770).
+6. **Request size:** on POST/PUT/PATCH, sends a **1 MB** body that contains only a padding field (so no data
+   changes). If the server reads it instead of answering **413 Payload Too Large** → "No Request Size Limit"
+   (Medium, CWE-770).
 
-It is deliberately small – it checks that a limit exists; it is **not** a DoS/load test.
+It is deliberately small – it checks that limits exist; it is **not** a DoS/load test.
 
 ### 8.5 Injection detector (labelled API8)
 1. Finds inputs: query/path parameters and fields of JSON bodies.
@@ -297,6 +318,20 @@ It is deliberately small – it checks that a limit exists; it is **not** a DoS/
      only happen if a shell ran the command (CWE-78).
 5. The **baseline comparison** is the main reason false positives are low.
 
+### 8.6 Misconfiguration detector (API8)
+Sends **one** request per endpoint with a fake `Origin: https://asp-cors-probe.invalid` header and checks:
+1. **CORS** (which websites may call the API from a browser):
+   - the API echoes back our fake origin → "CORS Reflects Any Origin" (High with credentials, else Medium);
+   - `Access-Control-Allow-Origin: *` together with `Allow-Credentials: true` → Medium (CWE-942).
+2. **Security headers** (Low, CWE-693): `X-Content-Type-Options: nosniff` missing; `Cache-Control: no-store`
+   missing on endpoints that need login; `Strict-Transport-Security` missing on HTTPS.
+3. **Debug / configuration data** in a successful answer, e.g. keys like `secret_key`, `debug`,
+   `database_url`, `env` → "Debug or Configuration Data Exposed" (High, CWE-215).
+
+*Simple meaning of CORS:* a browser normally blocks website A from reading answers from API B. CORS headers
+are API B saying "website A is allowed". Echoing **any** website with credentials lets a malicious site read
+a logged-in user's data.
+
 ---
 
 ## 9. The test API (vulnerable-api)
@@ -307,14 +342,17 @@ answers in advance:
 | Endpoint | Vulnerability |
 |---|---|
 | `POST /api/auth/login` | SQL injection, no rate limit, predictable tokens |
+| `PUT /api/users/{id}` | Mass assignment (saves `role`, `salary`), no request size limit |
 | `GET /api/users/{id}` | BOLA, returns password, SSN, credit card |
 | `GET /api/orders/{id}` | BOLA |
-| `GET /api/users` | No login needed, exposes SSN |
+| `GET /api/users` | No login needed, exposes SSN, no maximum `limit` |
 | `POST /api/search` | SQL injection + verbose DB error |
 | `GET /api/status` | No rate limit |
 | `GET /api/debug` | Exposes secret key and config |
 | `GET /api/admin/users` | Any value of admin header accepted, returns passwords |
 | `GET /api/secure/orders/{id}` | **Correctly secured** – used as a "control"; any finding here is a false positive |
+
+All endpoints except the secure one also have **permissive CORS** and no security headers (API8).
 
 A setting `FIXED_VULNERABILITIES=sqli,data_exposure,bola` turns on fixes for SQL injection, data exposure
 and BOLA – used to demonstrate the before/after improvement. Azure runs with these fixes on; tests and the
@@ -399,7 +437,7 @@ Login is with email/password → JWT token (valid 60 minutes).
 6. Publishes **JUnit Test Results** and archives reports; prints the dashboard link.
 
 ### Pipeline 2 – Platform itself (`infra/platform/Jenkinsfile`)
-1. **Test** – runs the 149 backend tests (pytest). Fail → no deploy.
+1. **Test** – runs the 152 backend tests (pytest). Fail → no deploy.
 2. **Plan** – `terraform plan` (shows what will change).
 3. **Deploy** – `terraform apply`; only changed images are rebuilt; the API runs database migrations when it starts.
 4. **Smoke test** – checks `/api/v1/ready` and the dashboard.
@@ -431,11 +469,11 @@ Login is with email/password → JWT token (valid 60 minutes).
 ## 16. Testing and results
 
 ### Automated tests
-- **149 backend tests** (pytest) + 7 extra PostgreSQL-only tests; **18 frontend tests** (Jest).
+- **152 backend tests** (pytest) + 7 extra PostgreSQL-only tests; **18 frontend tests** (Jest).
 - Cover parser, detectors, ownership, reports, CI endpoints, tenancy isolation, migrations, CLI.
 
 ### Benchmark (how accuracy was measured)
-- Test API with **23 labelled vulnerabilities** on 9 endpoints + 1 secure control endpoint.
+- Test API with **31 labelled vulnerabilities** on 9 endpoints + 1 secure control endpoint.
 - Run **3 times × 2 scenarios** (one identity, two identities) – results identical each time.
 - A result is counted per (OWASP category, method, path).
 
@@ -443,55 +481,61 @@ Login is with email/password → JWT token (valid 60 minutes).
 |---|---|---|---|---|---|---|
 | API1 BOLA | 2 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 | API2 Auth | 4 | 1 | 2 | 0.800 | 0.667 | 0.727 |
-| API3 Data | 3 | 0 | 1 | 1.000 | 0.750 | 0.857 |
-| API4 Rate | 8 | 0 | 0 | 1.000 | 1.000 | 1.000 |
-| Injection | 2 | 0 | 1 | 1.000 | 0.667 | 0.800 |
-| **Overall** | **19** | **1** | **4** | **0.950** | **0.826** | **0.884** |
+| API3 Data + mass assignment | 4 | 0 | 1 | 1.000 | 0.800 | 0.889 |
+| API4 Resource limits | 9 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+| API8 Misconfig + injection | 9 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+| **Overall** | **28** | **1** | **3** | **0.966** | **0.903** | **0.933** |
+
+(Two-identity scan. With only one identity the scanner cannot log in, so it can't test mass assignment:
+28→27 TP, overall F1 0.915.)
+
+*Before the API3/API4/API8 upgrade* (23 labels): precision 0.950, recall 0.826, F1 0.884.
 
 ### Precision, recall and F1 explained simply
 
-We already knew the **23 real vulnerabilities** in the test API, so we could check the scanner's answers:
+We already knew the **31 real vulnerabilities** in the test API, so we could check the scanner's answers:
 
 | Result | Count | Meaning |
 |---|---|---|
-| ✅ True positives (TP) | **19** | Real vulnerabilities the scanner correctly found |
+| ✅ True positives (TP) | **28** | Real vulnerabilities the scanner correctly found |
 | ❌ False positives (FP) | **1** | The scanner raised an alarm, but it was not a real problem |
-| ⚠️ False negatives (FN) | **4** | Real vulnerabilities the scanner missed |
+| ⚠️ False negatives (FN) | **3** | Real vulnerabilities the scanner missed |
 
-So the scanner raised **20 alarms** (19 correct + 1 wrong), and there were **23 real problems**
-(19 found + 4 missed).
+So the scanner raised **29 alarms** (28 correct + 1 wrong), and there were **31 real problems**
+(28 found + 3 missed).
 
-**1. Precision = 0.950 (95%) – "When it raises an alarm, how often is it right?"**
+**1. Precision = 0.966 (97%) – "When it raises an alarm, how often is it right?"**
 
 ```
-Precision = TP / (TP + FP) = 19 / (19 + 1) = 19 / 20 = 0.950
+Precision = TP / (TP + FP) = 28 / (28 + 1) = 28 / 29 = 0.966
 ```
 
-Out of 20 alarms, 19 were real. When the scanner says "this is vulnerable", you can trust it 95% of the time.
+Out of 29 alarms, 28 were real. When the scanner says "this is vulnerable", you can trust it about 97% of the time.
 This matters in Jenkins: a false alarm fails a build for no reason, and too many of them make developers stop
 trusting the tool.
 The 1 false alarm: `GET /api/status` was reported as "no login needed", but it is intentionally public.
 
-**2. Recall = 0.826 (83%) – "Of all the real problems, how many did it find?"**
+**2. Recall = 0.903 (90%) – "Of all the real problems, how many did it find?"**
 
 ```
-Recall = TP / (TP + FN) = 19 / (19 + 4) = 19 / 23 = 0.826
+Recall = TP / (TP + FN) = 28 / (28 + 3) = 28 / 31 = 0.903
 ```
 
-There were 23 real vulnerabilities and it found 19, so it catches about 83% of the real problems.
-The 4 misses:
+There were 31 real vulnerabilities and it found 28, so it catches about 90% of the real problems.
+The 3 misses:
 - weak authentication on the login endpoint
 - the admin endpoint accepts any value in its admin header (our detector doesn't try fake admin headers)
 - the data that admin endpoint exposes
-- the debug endpoint's configuration leak (a misconfiguration, not injection)
 
-**3. F1 = 0.884 (88%) – one number that combines both**
+(The debug endpoint's configuration leak used to be a miss; the new misconfiguration detector finds it.)
+
+**3. F1 = 0.933 (93%) – one number that combines both**
 
 ```
 F1 = 2 × Precision × Recall / (Precision + Recall)
-   = 2 × 0.950 × 0.826 / (0.950 + 0.826)
-   = 1.5694 / 1.776
-   = 0.884
+   = 2 × 0.966 × 0.903 / (0.966 + 0.903)
+   = 1.7446 / 1.869
+   = 0.933
 ```
 
 F1 is a kind of average that **punishes imbalance**: a tool can't score well by being good at only one of
@@ -507,14 +551,14 @@ the two. For example, a tool that flags everything has 100% recall but very low 
 **Targets:** precision ≥ 0.90 and recall ≥ 0.75. Both were met.
 
 **How to say it in the viva:**
-> "Precision 0.95 means 95% of what we report is a real vulnerability, so builds don't fail for nothing.
-> Recall 0.83 means we find 83% of the real vulnerabilities. F1 0.88 combines both."
+> "Precision 0.97 means 97% of what we report is a real vulnerability, so builds don't fail for nothing.
+> Recall 0.90 means we find 90% of the real vulnerabilities. F1 0.93 combines both."
 
 **Why no "accuracy %"?** Accuracy also needs the number of "correctly said safe" cases (true negatives),
 which we didn't measure as a separate group. For detection tools, precision and recall are the standard measures.
 
 ### Performance
-- About **290 HTTP requests** per scan of 9 endpoints, **5–6 seconds**, reports **< 1 second**.
+- About **370 HTTP requests** per scan of 10 endpoints, **about 5 seconds**, reports **< 1 second**.
 - Most requests come from the rate-limit bursts.
 
 ### Remediation demo on Azure
@@ -547,7 +591,7 @@ some flaws were intentionally left.
 
 ## 18. Limitations (be honest – interviewers like this)
 
-1. Only 5 of 10 OWASP categories, 3 of them partly.
+1. Only 5 of 10 OWASP categories, and only their black-box checks (no billing limits, server patch levels, TLS setup).
 2. Benchmark is one small API written by me → results are indicative, not universal.
 3. No business-logic testing (needs human understanding of the app).
 4. Needs an OpenAPI file; no GraphQL, gRPC, SOAP.
@@ -695,21 +739,21 @@ No – evidence is redacted (passwords, tokens, SSNs, card numbers hidden) befor
 
 ### Results
 **Q: What is precision, recall and F1? Calculate them.**
-Precision = 19/20 = 0.950; Recall = 19/23 = 0.826; F1 = 0.884.
+Precision = 28/29 = 0.966; Recall = 28/31 = 0.903; F1 = 0.933.
 
 **Q: Why is precision more important in CI?**
 False positives break builds for no reason; developers stop trusting the tool. So we tuned for few false
 positives.
 
 **Q: Why is recall lower?**
-Some vulnerabilities need app knowledge (fake admin header) or belong to categories we don't fully cover
-(debug configuration).
+The 3 misses need app knowledge: the admin endpoint accepts a fake admin header (and so leaks its data),
+and the login's weak token design. A generic scanner can't guess those.
 
 **Q: Are your results generalizable?**
-Not fully – one synthetic API, 23 labels. They are indicative. Testing on more APIs is future work.
+Not fully – one synthetic API, 31 labels. They are indicative. Testing on more APIs is future work.
 
 **Q: How fast is it?**
-About 5–6 seconds for 9 endpoints (~290 requests); reports under 1 second.
+About 5 seconds for 10 endpoints (~370 requests); reports under 1 second.
 
 **Q: How did you show it helps developers?**
 Fixed 3 vulnerability types, pushed, Jenkins redeployed and rescanned automatically: 32 → 15 findings,
@@ -738,14 +782,14 @@ categories and an independent security review.
 | Item | Value |
 |---|---|
 | Detectors | 5 |
-| OWASP categories covered | 5 of 10 (2 full, 3 partly) |
-| Benchmark labels | 23 vulnerabilities, 9 endpoints + 1 secure control |
-| Precision / Recall / F1 | 0.950 / 0.826 / 0.884 |
-| TP / FP / FN | 19 / 1 / 4 |
-| Scan time | 5–6 s, ~290 requests |
+| OWASP categories covered | 5 of 10 (main black-box checks of each) |
+| Benchmark labels | 31 vulnerabilities, 9 endpoints + 1 secure control |
+| Precision / Recall / F1 | 0.966 / 0.903 / 0.933 |
+| TP / FP / FN | 28 / 1 / 3 |
+| Scan time | ~5 s, ~370 requests |
 | Report time | < 1 s |
 | Remediation | 32 → 15 findings, critical 5 → 0, 17 fixed |
-| Tests | 149 backend + 18 frontend |
+| Tests | 152 backend + 18 frontend |
 | API operations | ~50 |
 | Report formats | 4 (PDF, HTML, JSON, JUnit) |
 | Concurrency / timeout | 5 (max 10) / 30 s |
@@ -763,10 +807,10 @@ categories and an independent security review.
 | `backend/app/api/` | REST endpoints (scans, auth, webhooks, history, tenancy) |
 | `backend/app/parsers/openapi_parser.py` | Reads OpenAPI/Swagger |
 | `backend/app/scanner/scanner.py` | Runs the detectors in parallel |
-| `backend/app/detectors/` | The 5 detectors |
+| `backend/app/detectors/` | The 6 detectors |
 | `backend/app/reporters/` | PDF, HTML/JSON, JUnit reports |
 | `backend/app/services/` | Scan saving, job queue, tenancy rules |
-| `backend/tests/` | 149 automated tests |
+| `backend/tests/` | 152 automated tests |
 | `frontend/src/` | React dashboard |
 | `vulnerable-api/` | Intentionally vulnerable test API |
 | `Jenkinsfile` | Build → Deploy → Scan pipeline |

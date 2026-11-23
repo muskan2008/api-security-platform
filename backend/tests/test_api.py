@@ -142,7 +142,7 @@ def test_webhook_spec_persists_endpoint_rows(client):
     assert _wait(client, CI, scan_id, "/api/v1/webhook/status/{}")["status"] == "completed"
     with SessionLocal() as db:
         scan = db.get(Scan, scan_id)
-        assert len(scan.specification.endpoints) == scan.total_endpoints == 9
+        assert len(scan.specification.endpoints) == scan.total_endpoints == 10
 
 
 def test_scan_rejects_unauthorized_target_and_bad_input(client, auth_headers):
@@ -168,7 +168,7 @@ def test_delete_scan(client, auth_headers):
 def test_validate_spec_and_quick_scan(client, auth_headers):
     with open(SPEC_PATH, "rb") as f:
         v = client.post("/api/v1/validate-spec", files={"spec_file": ("o.yaml", f)}, headers=auth_headers).json()
-    assert v["valid"] and v["endpoint_count"] == 9
+    assert v["valid"] and v["endpoint_count"] == 10
     with open(SPEC_PATH, "rb") as f:
         q = client.post(
             "/api/v1/quick-scan", files={"spec_file": ("o.yaml", f)},

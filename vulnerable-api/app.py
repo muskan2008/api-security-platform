@@ -28,19 +28,28 @@ app = FastAPI(
     version="1.0.0"
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+class _CorsExceptSecure:
+    """VULNERABILITY: permissive CORS (any origin, with credentials) on every endpoint
+    except the secure control endpoint, which sends no CORS headers."""
+
+    def __init__(self, app):
+        self.app = app
+        self.cors = CORSMiddleware(app, allow_origins=["*"], allow_credentials=True,
+                                   allow_methods=["*"], allow_headers=["*"])
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith("/api/secure"):
+            return await self.app(scope, receive, send)
+        return await self.cors(scope, receive, send)
+
+
+app.add_middleware(_CorsExceptSecure)
 
 # Initialize SQLite database
 DB_PATH = os.getenv("VULN_DB_PATH", "./vulnerable.db")
 SPEC_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "openapi.yaml")
 
-# Demonstrates remediation: FIXED_VULNERABILITIES=sqli,data_exposure,bola (or "all").
+# Demonstrates remediation: FIXED_VULNERABILITIES=sqli,data_exposure,bola,mass_assignment (or "all").
 # Unset (the default) keeps every vulnerability, as the tests and benchmark expect.
 _FIXED = {v.strip().lower() for v in os.getenv("FIXED_VULNERABILITIES", "").split(",") if v.strip()}
 
@@ -234,16 +243,16 @@ async def get_order(order_id: int, authorization: Optional[str] = Header(None)):
     }
 
 
-# VULNERABILITY: No authentication required
+# VULNERABILITY: No authentication required; no maximum page size
 @app.get("/api/users")
-async def list_users():
+async def list_users(limit: Optional[int] = Query(None)):
     """
-    VULNERABLE: No authentication, exposes all users
+    VULNERABLE: No authentication, exposes all users, accepts any page size
     """
     conn = sqlite3.connect(DB_PATH)
     cursor = conn.cursor()
     cursor.execute("SELECT * FROM users")
-    users = cursor.fetchall()
+    users = cursor.fetchall()[:limit] if limit else cursor.fetchall()
     conn.close()
 
     if fixed("data_exposure"):
@@ -259,6 +268,40 @@ async def list_users():
         }
         for u in users
     ]
+
+
+# VULNERABILITY: Mass assignment - the caller may update their own profile, but every
+# user column sent in the body is saved, including role and salary.
+_PROFILE_FIELDS = ("email", "phone")
+_USER_COLUMNS = ("email", "phone", "role", "salary")
+
+
+@app.put("/api/users/{user_id}")
+async def update_user(user_id: int, request: Request, authorization: Optional[str] = Header(None)):
+    """
+    VULNERABLE: Mass assignment (authentication and ownership are checked correctly)
+    """
+    _require_owner(authorization, user_id)
+    try:
+        body = await request.json()
+    except Exception:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=422, detail="Body must be a JSON object")
+    allowed = _PROFILE_FIELDS if fixed("mass_assignment") else _USER_COLUMNS
+    changes = {k: v for k, v in body.items() if k in allowed}
+    conn = sqlite3.connect(DB_PATH)
+    try:
+        for column, value in changes.items():
+            # Column names come from the fixed list above, values are parameters.
+            conn.execute(f"UPDATE users SET {column} = ? WHERE id = ?", (value, user_id))
+        conn.commit()
+        row = conn.execute("SELECT id, username, email, phone, role FROM users WHERE id = ?", (user_id,)).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"id": row[0], "username": row[1], "email": row[2], "phone": row[3], "role": row[4]}
 
 
 # VULNERABILITY: SQL Injection
@@ -384,6 +427,8 @@ async def openapi_yaml():
 _RATE_LIMIT = 10
 _RATE_WINDOW = 10.0
 _rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
+# Security headers sent on every response of the secure control endpoint.
+_SECURITY_HEADERS = {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
 
 
 def _rate_limit(client: str) -> Dict[str, str]:
@@ -395,10 +440,12 @@ def _rate_limit(client: str) -> Dict[str, str]:
         raise HTTPException(
             status_code=429,
             detail="Too many requests",
-            headers={"Retry-After": str(int(_RATE_WINDOW)), "X-RateLimit-Limit": str(_RATE_LIMIT), "X-RateLimit-Remaining": "0"},
+            headers={"Retry-After": str(int(_RATE_WINDOW)), "X-RateLimit-Limit": str(_RATE_LIMIT), "X-RateLimit-Remaining": "0",
+                     **_SECURITY_HEADERS},
         )
     bucket.append(now)
-    return {"X-RateLimit-Limit": str(_RATE_LIMIT), "X-RateLimit-Remaining": str(_RATE_LIMIT - len(bucket))}
+    return {"X-RateLimit-Limit": str(_RATE_LIMIT), "X-RateLimit-Remaining": str(_RATE_LIMIT - len(bucket)),
+            **_SECURITY_HEADERS}
 
 
 def _user_from_token(authorization: Optional[str]) -> Optional[int]:
@@ -426,7 +473,7 @@ def _require_owner(authorization: Optional[str], owner_id: int) -> None:
 
 @app.get("/api/secure/orders/{order_id}")
 async def secure_get_order(order_id: int, request: Request, response: Response, authorization: Optional[str] = Header(None)):
-    """SECURE: authentication + ownership check + rate limiting + minimal data."""
+    """SECURE: authentication + ownership check + rate limiting + minimal data + security headers, no CORS."""
     client = request.client.host if request.client else "unknown"
     rl_headers = _rate_limit(client)
     for key, value in rl_headers.items():

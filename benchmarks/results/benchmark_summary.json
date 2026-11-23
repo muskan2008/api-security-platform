@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-10-22T07:05:22.480897+00:00",
+  "generated_at": "2026-11-23T20:20:36.871838+00:00",
   "mode": "in-process",
   "target": "vulnerable-api (ASGI in-process)",
-  "ground_truth_items": 23,
+  "ground_truth_items": 31,
   "scenarios": {
     "single_identity": {
       "metrics": [
@@ -28,14 +28,14 @@
           "category": "API3:2023",
           "tp": 3,
           "fp": 0,
-          "fn": 1,
+          "fn": 2,
           "precision": 1.0,
-          "recall": 0.75,
-          "f1": 0.857
+          "recall": 0.6,
+          "f1": 0.75
         },
         {
           "category": "API4:2023",
-          "tp": 8,
+          "tp": 9,
           "fp": 0,
           "fn": 0,
           "precision": 1.0,
@@ -44,21 +44,21 @@
         },
         {
           "category": "API8:2023",
-          "tp": 2,
+          "tp": 9,
           "fp": 0,
-          "fn": 1,
+          "fn": 0,
           "precision": 1.0,
-          "recall": 0.667,
-          "f1": 0.8
+          "recall": 1.0,
+          "f1": 1.0
         },
         {
           "category": "ALL",
-          "tp": 19,
+          "tp": 27,
           "fp": 1,
           "fn": 4,
-          "precision": 0.95,
-          "recall": 0.826,
-          "f1": 0.884
+          "precision": 0.964,
+          "recall": 0.871,
+          "f1": 0.915
         }
       ],
       "deterministic_across_runs": true,
@@ -86,19 +86,19 @@
           "/api/admin/users"
         ],
         [
-          "API8:2023",
-          "GET",
-          "/api/debug"
+          "API3:2023",
+          "PUT",
+          "/api/users/{user_id}"
         ]
       ],
       "secure_control_findings": [],
       "performance": {
-        "endpoints": 9,
-        "http_requests": 291,
-        "raw_findings": 32,
-        "scan_seconds_mean": 5.214,
-        "scan_seconds_max": 5.465,
-        "report_generation_seconds_mean": 0.682,
+        "endpoints": 10,
+        "http_requests": 381,
+        "raw_findings": 55,
+        "scan_seconds_mean": 4.699,
+        "scan_seconds_max": 4.714,
+        "report_generation_seconds_mean": 0.296,
         "runs": 3
       },
       "errors": []
@@ -125,16 +125,16 @@
         },
         {
           "category": "API3:2023",
-          "tp": 3,
+          "tp": 4,
           "fp": 0,
           "fn": 1,
           "precision": 1.0,
-          "recall": 0.75,
-          "f1": 0.857
+          "recall": 0.8,
+          "f1": 0.889
         },
         {
           "category": "API4:2023",
-          "tp": 8,
+          "tp": 9,
           "fp": 0,
           "fn": 0,
           "precision": 1.0,
@@ -143,21 +143,21 @@
         },
         {
           "category": "API8:2023",
-          "tp": 2,
+          "tp": 9,
           "fp": 0,
-          "fn": 1,
+          "fn": 0,
           "precision": 1.0,
-          "recall": 0.667,
-          "f1": 0.8
+          "recall": 1.0,
+          "f1": 1.0
         },
         {
           "category": "ALL",
-          "tp": 19,
+          "tp": 28,
           "fp": 1,
-          "fn": 4,
-          "precision": 0.95,
-          "recall": 0.826,
-          "f1": 0.884
+          "fn": 3,
+          "precision": 0.966,
+          "recall": 0.903,
+          "f1": 0.933
         }
       ],
       "deterministic_across_runs": true,
@@ -183,21 +183,16 @@
           "API3:2023",
           "GET",
           "/api/admin/users"
-        ],
-        [
-          "API8:2023",
-          "GET",
-          "/api/debug"
         ]
       ],
       "secure_control_findings": [],
       "performance": {
-        "endpoints": 9,
-        "http_requests": 285,
-        "raw_findings": 32,
-        "scan_seconds_mean": 5.802,
-        "scan_seconds_max": 7.783,
-        "report_generation_seconds_mean": 0.275,
+        "endpoints": 10,
+        "http_requests": 371,
+        "raw_findings": 57,
+        "scan_seconds_mean": 4.867,
+        "scan_seconds_max": 4.919,
+        "report_generation_seconds_mean": 0.203,
         "runs": 3
       },
       "errors": []

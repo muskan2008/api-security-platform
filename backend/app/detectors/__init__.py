@@ -4,6 +4,7 @@ from .auth_detector import AuthenticationDetector
 from .data_exposure_detector import DataExposureDetector
 from .rate_limit_detector import RateLimitDetector
 from .injection_detector import InjectionDetector
+from .misconfiguration_detector import MisconfigurationDetector
 
 __all__ = [
     "BaseDetector",
@@ -13,4 +14,5 @@ __all__ = [
     "DataExposureDetector",
     "RateLimitDetector",
     "InjectionDetector",
+    "MisconfigurationDetector",
 ]

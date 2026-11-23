@@ -43,11 +43,16 @@ def test_jenkins_stage_flow_upload_yaml_poll_and_get_urls(client, monkeypatch):
     assert result["source_metadata"]["job_name"] == "developer-api-project"
 
     suites = ET.fromstring(client.get(path(links["test_results"]), headers=KEY).content)
-    assert int(suites.get("tests")) == 5 * 9  # every endpoint x every detector
+    from app.scanner.scanner import ALL_DETECTORS
+
+    assert int(suites.get("tests")) == len(ALL_DETECTORS) * 10  # every endpoint x every detector
     assert int(suites.get("failures")) > 0 and int(suites.get("errors")) == 0
     failing = {(case.get("classname"), case.get("name"))
                for case in suites.iter("testcase") if case.find("failure") is not None}
     assert ("api-security.injection", "POST /api/search") in failing
+    # Injection and misconfiguration share API8 but are reported as separate suites.
+    assert ("api-security.misconfig", "GET /api/debug") in failing
+    assert ("api-security.injection", "GET /api/debug") not in failing
     assert all(not name.startswith(("GET /api/secure", "POST /api/secure")) for _, name in failing)
     assert client.get(path(links["report_pdf"]), headers=KEY).content.startswith(b"%PDF")
 

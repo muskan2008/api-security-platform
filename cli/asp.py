@@ -100,7 +100,7 @@ def main(argv=None):
     s.add_argument("--target", required=True, help="Base URL of the deployed API to test")
     s.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
                    help="Gate threshold (default: the project's setting)")
-    s.add_argument("--detectors", default="bola,auth,data_exposure,rate_limit,injection")
+    s.add_argument("--detectors", default="bola,auth,data_exposure,rate_limit,injection,misconfig")
     s.add_argument("--junit", help="Write JUnit XML test results to this file")
     s.add_argument("--name", help="Pipeline/job name shown in the dashboard")
     s.add_argument("--timeout", type=int, default=900, help="Seconds to wait for the scan")

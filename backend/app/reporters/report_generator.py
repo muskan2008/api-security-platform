@@ -18,7 +18,8 @@ OWASP_COVERAGE = [
     ("API2:2023", "Broken Authentication", "Authentication Detector"),
     ("API3:2023", "Broken Object Property Level Authorization", "Data Exposure Detector"),
     ("API4:2023", "Unrestricted Resource Consumption", "Rate Limit Detector"),
-    ("API8:2023", "Security Misconfiguration (injection & verbose errors)", "Injection Detector"),
+    ("API8:2023", "Security Misconfiguration (CORS, headers, debug data, injection)",
+     "Misconfiguration + Injection Detectors"),
 ]
 
 _env = Environment(autoescape=select_autoescape(default=True, default_for_string=True))

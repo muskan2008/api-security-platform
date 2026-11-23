@@ -112,7 +112,8 @@ class BaseDetector(ABC):
         headers: Optional[Dict] = None,
         params: Optional[Dict] = None,
         json_data: Optional[Dict] = None,
-        data: Optional[str] = None
+        data: Optional[str] = None,
+        unreported_errors: tuple = (),
     ) -> httpx.Response:
         """
         Make an HTTP request to the target API.
@@ -124,6 +125,7 @@ class BaseDetector(ABC):
             params: Query parameters
             json_data: JSON body
             data: Raw body data
+            unreported_errors: Expected exception types not added to the scan errors
 
         Returns:
             HTTP response
@@ -148,7 +150,7 @@ class BaseDetector(ABC):
             return response
         except httpx.RequestError as e:
             message = f"{type(e).__name__} contacting {method} {url}: {e}"
-            if message not in self.errors and len(self.errors) < 20:
+            if not isinstance(e, unreported_errors) and message not in self.errors and len(self.errors) < 20:
                 self.errors.append(message)
             raise ConnectionError(message) from e
 
@@ -180,6 +182,33 @@ class BaseDetector(ABC):
             cvss_score=cvss_score,
             confidence=confidence
         )
+
+    @staticmethod
+    def auth_headers(context: TestContext) -> Dict[str, str]:
+        """Request headers of the context, plus the primary test identity's token if configured."""
+        headers = dict(context.headers)
+        if context.auth_token:
+            headers["Authorization"] = f"Bearer {context.auth_token}"
+        return headers
+
+    @staticmethod
+    def sample_body(context: TestContext, values: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """A schema-shaped JSON body: given values, else spec examples, else type-appropriate samples."""
+        body: Dict[str, Any] = {}
+        schema = (context.request_body or {}).get("schema", {}) or {}
+        for name, prop in (schema.get("properties") or {}).items():
+            prop = prop or {}
+            if values and name in values:
+                body[name] = values[name]
+            elif "example" in prop:
+                body[name] = prop["example"]
+            elif prop.get("type") in ("integer", "number"):
+                body[name] = 1
+            elif prop.get("type") == "boolean":
+                body[name] = True
+            else:
+                body[name] = "sample"
+        return body
 
     def build_url(self, base_url: str, path: str, path_params: Optional[Dict] = None) -> str:
         """Build full URL with path parameters substituted."""

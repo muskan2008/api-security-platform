@@ -52,7 +52,7 @@ def layered_architecture():
         ("API layer", "FastAPI REST API (/api/v1): scans, reports, auth (JWT), history, webhooks, tenancy", 5.1),
         ("Service layer", "Scan service, durable job queue, tenancy rules (roles, keys, quotas, target verification)", 4.1),
         ("Parsing & test generation", "OpenAPI 3 / Swagger 2 parser  →  endpoint model  →  detector test contexts", 3.1),
-        ("Scanner & detectors", "Async scanner (bounded concurrency) + 5 detectors: BOLA, Auth, Data, Rate, Injection", 2.1),
+        ("Scanner & detectors", "Async scanner (bounded concurrency) + 6 detectors: BOLA, Auth, Data, Rate, Injection, Misconfig", 2.1),
         ("Reporting", "PDF (ReportLab) · HTML · JSON · JUnit XML for CI", 1.1),
         ("Data layer", "PostgreSQL 16 via SQLAlchemy 2 + Alembic migrations", 0.1),
     ]
@@ -193,10 +193,11 @@ def gantt():
 
 
 def benchmark_chart():
-    cats = ["API1\nBOLA", "API2\nAuth", "API3\nData exp.", "API4\nRate limit", "Injection\n(API8 label)", "Overall"]
-    p = [1.0, 0.8, 1.0, 1.0, 1.0, 0.95]
-    r = [1.0, 0.667, 0.75, 1.0, 0.667, 0.826]
-    f = [1.0, 0.727, 0.857, 1.0, 0.8, 0.884]
+    cats = ["API1\nBOLA", "API2\nAuth", "API3\nData exp. +\nmass assign.", "API4\nResource\nlimits",
+            "API8\nMisconfig +\ninjection", "Overall"]
+    p = [1.0, 0.8, 1.0, 1.0, 1.0, 0.966]
+    r = [1.0, 0.667, 0.8, 1.0, 1.0, 0.903]
+    f = [1.0, 0.727, 0.889, 1.0, 1.0, 0.933]
     import numpy as np
     x = np.arange(len(cats))
     fig, ax = plt.subplots(figsize=(10, 4))

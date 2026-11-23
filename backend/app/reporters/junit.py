@@ -1,6 +1,6 @@
 """JUnit XML view of a scan, so CI servers (Jenkins "Test Results") can display findings natively.
 
-Each enabled detector is a test suite. With stored endpoint metadata, every endpoint is a
+Each enabled detector is a test suite (findings are grouped by detector). With stored endpoint metadata, every endpoint is a
 test case that fails when the detector reported findings for it. When the specification is
 not stored (durable mode keeps it only encrypted), test cases are the endpoints that had
 findings, plus one explicit "no findings" case. Execution errors are reported as JUnit errors
@@ -19,7 +19,25 @@ DETECTOR_CATEGORIES = {
     "data_exposure": "API3:2023",
     "rate_limit": "API4:2023",
     "injection": "API8:2023",
+    "misconfig": "API8:2023",
 }
+DETECTOR_NAMES = {
+    "BOLA Detector": "bola",
+    "Authentication Detector": "auth",
+    "Data Exposure Detector": "data_exposure",
+    "Rate Limit Detector": "rate_limit",
+    "Injection Detector": "injection",
+    "Misconfiguration Detector": "misconfig",
+}
+
+
+def _detector_of(vuln) -> str:
+    """Detector id of a finding; older records without a detector name fall back to the category."""
+    name = DETECTOR_NAMES.get(getattr(vuln, "detector", None) or "")
+    if name:
+        return name
+    category = (vuln.owasp_category or "").split(" ")[0]
+    return next((d for d, c in DETECTOR_CATEGORIES.items() if c == category), category)
 
 # Characters that are not allowed in XML 1.0 documents.
 _INVALID_XML = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
@@ -37,7 +55,7 @@ def build_junit(scan: Scan) -> bytes:
         if vuln.is_false_positive:
             continue
         endpoint = f"{vuln.endpoint_method or ''} {vuln.endpoint_path or ''}".strip()
-        findings[(vuln.owasp_category.split(" ")[0], endpoint)].append(vuln)
+        findings[(_detector_of(vuln), endpoint)].append(vuln)
 
     spec = scan.specification
     endpoints = sorted({f"{e.method} {e.path}" for e in spec.endpoints}) if spec and spec.endpoints else []
@@ -59,12 +77,12 @@ def build_junit(scan: Scan) -> bytes:
     for detector in detectors:
         category = DETECTOR_CATEGORIES[detector]
         suite = add_suite(f"{category} {detector}")
-        cases = endpoints or sorted({endpoint for (cat, endpoint) in findings if cat == category})
+        cases = endpoints or sorted({endpoint for (det, endpoint) in findings if det == detector})
         failures = 0
         for endpoint in cases:
             case = ET.SubElement(suite, "testcase", classname=_text(f"api-security.{detector}"),
                                  name=_text(endpoint))
-            hits = findings.get((category, endpoint), [])
+            hits = findings.get((detector, endpoint), [])
             if hits:
                 failures += 1
                 worst = sorted(hits, key=lambda v: ["critical", "high", "medium", "low", "info"].index(

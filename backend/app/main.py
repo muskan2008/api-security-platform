@@ -64,8 +64,8 @@ using the OWASP API Security Top 10 (2023).
 
 ### Features
 - **OpenAPI 3 / Swagger 2 parsing** of uploaded specifications
-- **Five detectors**: BOLA, Broken Authentication, Excessive Data Exposure,
-  Rate Limiting and Injection
+- **Six detectors**: BOLA, Broken Authentication, Excessive Data Exposure,
+  Rate Limiting, Injection and Security Misconfiguration
 - **Reports** in JSON, HTML and PDF
 - **CI/CD integration** via authenticated webhooks (GitHub, GitLab, Jenkins, generic)
 - **Persistent history**, trend analysis and finding-level scan comparison
@@ -74,9 +74,9 @@ using the OWASP API Security Top 10 (2023).
 ### OWASP categories covered
 - API1:2023 Broken Object Level Authorization (BOLA)
 - API2:2023 Broken Authentication
-- API3:2023 Broken Object Property Level Authorization (excessive data exposure)
-- API4:2023 Unrestricted Resource Consumption (rate limiting)
-- API8:2023 Security Misconfiguration (injection probes & verbose errors, CWE-89/CWE-943/CWE-78)
+- API3:2023 Broken Object Property Level Authorization (excessive data exposure, mass assignment)
+- API4:2023 Unrestricted Resource Consumption (rate limiting, page-size and request-size limits)
+- API8:2023 Security Misconfiguration (CORS, security headers, debug data, verbose errors; injection probes CWE-89/CWE-943/CWE-78)
 
 Only authorized targets (see `ALLOWED_TARGET_HOSTS`) can be scanned.
 """,

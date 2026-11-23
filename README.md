@@ -2,8 +2,9 @@
 
 BITS Pilani MTech dissertation project — Muskan Sabharwal (2024TM93561).
 
-Scans an API from its OpenAPI/Swagger YAML for five OWASP API Security risks (BOLA, broken
-authentication, data exposure, rate limiting, injection) and produces a dashboard plus
+Scans an API from its OpenAPI/Swagger YAML for five OWASP API Security risk areas (BOLA, broken
+authentication, data exposure and mass assignment, rate/size limits, security misconfiguration and
+injection) and produces a dashboard plus
 JSON/HTML/PDF reports. A Jenkins pipeline stage sends the YAML to the platform and gets back the
 dashboard and test-result URLs.
 

@@ -124,7 +124,103 @@ class DataExposureDetector(BaseDetector):
         except Exception:
             pass
 
+        # Test 4: Mass assignment (writing properties the client must not control)
+        try:
+            mass_result = await self._check_mass_assignment(context)
+            if mass_result:
+                results.append(mass_result)
+        except Exception:
+            pass
+
         return results
+
+    # Privileged properties a client should never be able to set, with probe values.
+    PRIVILEGED_FIELDS = {
+        "role": "admin", "is_admin": True, "isAdmin": True, "admin": True, "is_verified": True,
+        "verified": True, "balance": 999999, "credits": 999999, "account_type": "premium",
+    }
+
+    async def _read_object(self, url: str, headers: Dict[str, str]) -> Optional[Dict[str, Any]]:
+        try:
+            response = await self.make_request(method="GET", url=url, headers=headers)
+            data = response.json() if response.status_code == 200 else None
+        except Exception:
+            return None
+        return data if isinstance(data, dict) else None
+
+    async def _check_mass_assignment(self, context: TestContext) -> Optional[DetectorResult]:
+        """Send undeclared privileged properties in an update and read the object back.
+
+        Only runs for PUT/PATCH operations whose object can be read with GET on the same URL,
+        so the original values are known and restored afterwards.
+        """
+        if context.method.upper() not in ("PUT", "PATCH") or not context.request_body:
+            return None
+        url = self.build_url(context.base_url, context.endpoint_path)
+        headers = self.auth_headers(context)
+        before = await self._read_object(url, headers)
+        if before is None:
+            return None
+        declared = set(((context.request_body.get("schema") or {}).get("properties") or {}).keys())
+        probe: Dict[str, Any] = {}
+        for name, value in self.PRIVILEGED_FIELDS.items():
+            if name in declared:
+                continue
+            if before.get(name) == value:
+                if isinstance(value, bool):
+                    continue  # already at the privileged value: nothing to prove
+                value = "superuser" if isinstance(value, str) else value + 1
+            probe[name] = value
+        current = {k: before[k] for k in declared if k in before}
+        response = await self.make_request(
+            method=context.method, url=url, headers=headers, json_data={**current, **probe}
+        )
+        if response.status_code >= 400:
+            return None
+        after = await self._read_object(url, headers)
+        if after is None:
+            try:
+                after = response.json()
+            except Exception:
+                after = {}
+            after = after if isinstance(after, dict) else {}
+        changed = sorted(k for k, v in probe.items() if after.get(k) == v and before.get(k) != v)
+        if not changed:
+            return None
+        restore = {k: before[k] for k in changed if k in before}
+        restored = False
+        if restore:
+            try:
+                undo = await self.make_request(method=context.method, url=url, headers=headers,
+                                               json_data={**current, **restore})
+                restored = undo.status_code < 400
+            except Exception:
+                restored = False
+        return self.create_result(
+            severity="high",
+            title="Mass Assignment of Privileged Properties",
+            description=(
+                f"{context.method} {context.endpoint_path} saved properties that are not part of its "
+                f"documented request body: {', '.join(changed)}. A client can change protected values such "
+                "as its own role or balance."
+            ),
+            endpoint_path=context.endpoint_path,
+            endpoint_method=context.method,
+            evidence={
+                "undeclared_fields_accepted": changed,
+                "declared_fields": sorted(declared),
+                "values_before": {k: before.get(k) for k in changed},
+                "values_sent": {k: probe[k] for k in changed},
+                "original_values_restored": restored,
+            },
+            remediation=(
+                "Bind request bodies to an explicit allow-list of writable properties (a dedicated input "
+                "model) and ignore or reject everything else. Never copy client input directly into stored "
+                "objects; set privileged properties such as role or balance only in server-side logic."
+            ),
+            cwe_id="CWE-915",
+            cvss_score="8.1",
+        )
 
     def _check_sensitive_fields(
         self,

@@ -18,6 +18,7 @@ export const DETECTORS = [
   { id: 'data_exposure', label: 'Data Exposure (API3)' },
   { id: 'rate_limit', label: 'Rate Limiting (API4)' },
   { id: 'injection', label: 'Injection (API8)' },
+  { id: 'misconfig', label: 'Misconfiguration (API8)' },
 ];
 
 export const SeverityIcon = ({ severity }) => {

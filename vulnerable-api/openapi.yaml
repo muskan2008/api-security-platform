@@ -63,6 +63,13 @@ paths:
       operationId: listUsers
       tags:
         - Users
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+          description: Maximum number of users to return
       responses:
         '200':
           description: List of users
@@ -102,6 +109,45 @@ paths:
                 $ref: '#/components/schemas/UserDetail'
         '404':
           description: User not found
+    put:
+      summary: Update own profile
+      description: Update the caller's e-mail address and phone number
+      operationId: updateUser
+      tags:
+        - Users
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema:
+            type: integer
+          description: User ID (must be the caller)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  example: user@test.com
+                phone:
+                  type: string
+                  example: 555-0000
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          description: Authentication required
+        '404':
+          description: Not found or not owned by caller
 
   /api/orders/{order_id}:
     get:

@@ -10,6 +10,7 @@ Detects lack of rate limiting which could lead to:
 import asyncio
 import time
 from typing import List, Dict, Any, Optional
+from ..core.outbound import ResponseLimitExceeded
 from .base import BaseDetector, DetectorResult, TestContext
 
 
@@ -49,7 +50,99 @@ class RateLimitDetector(BaseDetector):
         if header_result:
             results.append(header_result)
 
+        # Test 3: Maximum page size for list operations
+        page_result = await self._check_page_size(context)
+        if page_result:
+            results.append(page_result)
+
+        # Test 4: Maximum request body size
+        size_result = await self._check_request_size(context)
+        if size_result:
+            results.append(size_result)
+
         return results
+
+    PAGE_SIZE_PARAMS = {"limit", "size", "page_size", "pagesize", "per_page", "perpage", "count",
+                        "max", "top", "take", "max_results", "maxresults"}
+    LARGE_PAGE = 100000
+    LARGE_BODY_BYTES = 1024 * 1024
+
+    async def _check_page_size(self, context: TestContext) -> Optional[DetectorResult]:
+        """A page-size parameter must have an upper bound (e.g. ?limit=100000 should be rejected or capped)."""
+        if context.method.upper() != "GET":
+            return None
+        names = [p.get("name") for p in context.parameters
+                 if p.get("location") == "query" and str(p.get("name", "")).lower() in self.PAGE_SIZE_PARAMS]
+        for name in names:
+            try:
+                response = await self.make_request(
+                    method="GET", url=self.build_url(context.base_url, context.endpoint_path),
+                    headers=self.auth_headers(context), params={name: self.LARGE_PAGE},
+                )
+            except Exception:
+                continue
+            if 200 <= response.status_code < 300:
+                return self.create_result(
+                    severity="medium",
+                    title="No Maximum Page Size",
+                    description=(
+                        f"{context.endpoint_path} accepted {name}={self.LARGE_PAGE}. Without an upper bound, "
+                        "a single request can make the API load and return huge result sets."
+                    ),
+                    endpoint_path=context.endpoint_path,
+                    endpoint_method=context.method,
+                    evidence={"parameter": name, "requested_value": self.LARGE_PAGE,
+                              "status_code": response.status_code},
+                    remediation=(
+                        f"Validate '{name}' with a maximum (e.g. 100) and reject or cap larger values; "
+                        "use pagination for large result sets."
+                    ),
+                    cwe_id="CWE-770",
+                    cvss_score="5.3",
+                    confidence="medium",
+                )
+        return None
+
+    async def _check_request_size(self, context: TestContext) -> Optional[DetectorResult]:
+        """The API should reject very large request bodies (HTTP 413) before processing them."""
+        if context.method.upper() not in ("POST", "PUT", "PATCH") or not context.request_body:
+            return None
+        # Only an unknown padding property: valid handlers ignore it, so no data is changed.
+        body = {"asp_padding": "A" * self.LARGE_BODY_BYTES}
+        try:
+            response = await self.make_request(
+                method=context.method, url=self.build_url(context.base_url, context.endpoint_path),
+                headers=self.auth_headers(context), json_data=body,
+                unreported_errors=(ResponseLimitExceeded,),
+            )
+            status = response.status_code
+        except ConnectionError as e:
+            # An oversized reply means the server parsed the body and echoed it back.
+            if not isinstance(e.__cause__, ResponseLimitExceeded):
+                return None
+            status = "response larger than the scanner limit (body echoed)"
+        # 2xx = processed; 422 = the whole body was parsed before validation failed.
+        if isinstance(status, str) or status < 400 or status == 422:
+            return self.create_result(
+                severity="medium",
+                title="No Request Size Limit",
+                description=(
+                    f"{context.method} {context.endpoint_path} read and processed a 1 MiB request body "
+                    f"({status if isinstance(status, str) else f'HTTP {status}'}) instead of rejecting it. Large bodies can exhaust memory "
+                    "and CPU."
+                ),
+                endpoint_path=context.endpoint_path,
+                endpoint_method=context.method,
+                evidence={"payload_bytes": self.LARGE_BODY_BYTES, "status_code": status},
+                remediation=(
+                    "Limit the request body size in the web server, gateway or framework (e.g. 100 KB for JSON) "
+                    "and return 413 Payload Too Large for bigger requests."
+                ),
+                cwe_id="CWE-770",
+                cvss_score="5.3",
+                confidence="medium",
+            )
+        return None
 
     async def _test_rate_limiting(
         self,

@@ -79,15 +79,17 @@ Keep the remaining paragraphs.
 > APIs carry a large share of modern application traffic and are a frequent source of security incidents.
 > API security testing is often manual, late and disconnected from the build pipeline. This project
 > designed, implemented, deployed and evaluated a cloud-based platform that automates API security testing
-> from an OpenAPI/Swagger specification. It generates tests for every endpoint and runs five detectors
+> from an OpenAPI/Swagger specification. It generates tests for every endpoint and runs six detectors
 > aligned with the OWASP API Security Top 10: BOLA (API1), broken authentication (API2), excessive data
-> exposure (API3), missing rate limiting (API4) and SQL/NoSQL/command injection. Findings are normalized
+> exposure and mass assignment (API3), missing rate, page-size and request-size limits (API4), security
+> misconfiguration such as permissive CORS, missing security headers and debug data (API8), and
+> SQL/NoSQL/command injection. Findings are normalized
 > with severity, OWASP category, CWE, evidence and remediation and are shown in a React dashboard and in
 > PDF, HTML, JSON and JUnit XML reports. The platform runs on Microsoft Azure, is provisioned with Terraform
 > and delivered by Jenkins; every code change of a tested application is built, deployed and scanned, and
 > the build is marked unstable when serious findings exist. It supports several organizations with
-> project API keys and verified scan targets. On a labelled benchmark it achieved precision 0.950, recall
-> 0.826 and F1 0.884; after remediation of the test API, findings fell from 32 to 15 (critical 5 → 0).
+> project API keys and verified scan targets. On a labelled benchmark it achieved precision 0.966, recall
+> 0.903 and F1 0.933; after remediation of the test API, findings fell from 32 to 15 (critical 5 → 0).
 >
 > **Project Areas:** Cyber Security; Application Security; DevSecOps; Cloud Computing
 >
@@ -159,8 +161,8 @@ project implementation. A separately labelled Project Scope section was not pres
 
 **Replace with:**
 
-> **In scope:** REST APIs described by OpenAPI 3 or Swagger 2 specifications; five detectors (BOLA,
-> authentication, data exposure, rate limiting, injection); web dashboard, reports and history;
+> **In scope:** REST APIs described by OpenAPI 3 or Swagger 2 specifications; six detectors (BOLA,
+> authentication, data exposure and mass assignment, resource limits, security misconfiguration, injection); web dashboard, reports and history;
 > CI/CD integration with Jenkins (primary), GitHub and GitLab webhooks and a command-line client;
 > multi-tenant organizations, projects and project API keys; deployment on Microsoft Azure;
 > validation against an intentionally vulnerable test API.
@@ -225,7 +227,7 @@ project implementation. A separately labelled Project Scope section was not pres
 
 | Row | Current | Replace with |
 |---|---|---|
-| OWASP API Security Focus | "Five OWASP categories implemented (API1, API2, API3, API4, API8)" | "Five detectors implemented: API1 BOLA, API2 authentication, API3 data exposure, API4 rate limiting, and injection (CWE-89/943/78)" |
+| OWASP API Security Focus | "Five OWASP categories implemented (API1, API2, API3, API4, API8)" | "Six detectors implemented: API1 BOLA, API2 authentication, API3 data exposure and mass assignment, API4 rate/page-size/request-size limits, API8 misconfiguration (CORS, headers, debug data), and injection (CWE-89/943/78)" |
 | CI/CD Integration | "GitHub, GitLab, and Jenkins webhooks implemented" / "Webhook endpoint tests" | "Jenkins pipeline stage with quality gate, GitHub/GitLab webhooks, CLI" / "Automated tests; live Jenkins builds on Azure" |
 | Docker Deployment | "Docker Deployment" / "Full containerization with docker-compose deployment" / "Docker deployment validation" | "Cloud Deployment" / "Podman containers; Azure Container Apps, Azure PostgreSQL, Azure Container Registry, provisioned with Terraform" / "Live deployment; automatic deploys by Jenkins" |
 
@@ -234,7 +236,7 @@ project implementation. A separately labelled Project Scope section was not pres
 | Objective | Phase / Status | Work Completed | Evidence |
 |---|---|---|---|
 | Multi-tenancy | Completed | Organizations, roles, projects, project API keys, verified scan targets, monthly quotas | Tenancy tests; dashboard Projects tab |
-| Validation | Completed | Labelled benchmark: precision 0.950, recall 0.826, F1 0.884 | `benchmarks/` results (Section 6.40) |
+| Validation | Completed | Labelled benchmark: precision 0.966, recall 0.903, F1 0.933 | `benchmarks/` results (Section 6.40) |
 
 ## Page 11 – Section 6.2, OWASP as the security baseline
 
@@ -244,8 +246,12 @@ project implementation. A separately labelled Project Scope section was not pres
 handling. Injection was category API8 in the 2019 OWASP API list; in the 2023 list API8 is Security
 Misconfiguration, and injection is covered indirectly. The platform keeps the API8 label for compatibility."
 
-**Add after the bullet list:** "The five detectors therefore cover five of the ten OWASP API Security Top
-10 (2023) risk areas, and some only partially; the remaining categories are future work."
+**Add bullet:** "• API8 Security Misconfiguration is tested by a dedicated detector: permissive CORS (CWE-942),
+missing security headers (CWE-693) and exposed debug or configuration data (CWE-215)."
+
+**Add after the bullet list:** "The six detectors therefore cover five of the ten OWASP API Security Top
+10 (2023) risk areas, each with its main black-box checks; checks that need server access (for example
+billing limits or patch levels) and the remaining five categories are future work."
 
 ## Page 12 – Section 6.9–6.13, Gap analysis
 
@@ -369,7 +375,7 @@ Rate Limiting 4/5 80%, Injection 5/6 83%) and the "Performance Metrics" lines.
 **Replace with:**
 
 > **Validation method.** The scanner was run against the intentionally vulnerable test API, and its
-> findings were compared with a labelled ground truth (23 known vulnerabilities across 9 endpoints, plus
+> findings were compared with a labelled ground truth (31 known vulnerabilities across 9 endpoints, plus
 > one correctly secured control endpoint). A result counts as a true positive (TP) when a labelled
 > vulnerability is reported, a false positive (FP) when something is reported that is not labelled, and a
 > false negative (FN) when a labelled vulnerability is missed. Each scenario was run three times, with one
@@ -379,18 +385,21 @@ Rate Limiting 4/5 80%, Injection 5/6 83%) and the "Performance Metrics" lines.
 > |---|---:|---:|---:|---:|---:|---:|
 > | API1 BOLA | 2 | 0 | 0 | 1.000 | 1.000 | 1.000 |
 > | API2 Authentication | 4 | 1 | 2 | 0.800 | 0.667 | 0.727 |
-> | API3 Data exposure | 3 | 0 | 1 | 1.000 | 0.750 | 0.857 |
-> | API4 Rate limiting | 8 | 0 | 0 | 1.000 | 1.000 | 1.000 |
-> | Injection (API8 label) | 2 | 0 | 1 | 1.000 | 0.667 | 0.800 |
-> | **Overall** | **19** | **1** | **4** | **0.950** | **0.826** | **0.884** |
+> | API3 Data exposure + mass assignment | 4 | 0 | 1 | 1.000 | 0.800 | 0.889 |
+> | API4 Resource limits | 9 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+> | API8 Misconfiguration + injection | 9 | 0 | 0 | 1.000 | 1.000 | 1.000 |
+> | **Overall** | **28** | **1** | **3** | **0.966** | **0.903** | **0.933** |
+>
+> (Two-identity scenario. With one identity the scanner cannot authenticate, so mass assignment is not
+> tested: 27 TP, F1 0.915.)
 >
 > The secure control endpoint produced no findings. Known false positive: authentication finding on the
-> public `GET /api/status`. Known misses: authentication on login/admin endpoints, data exposure behind the
-> admin header, and the debug-configuration endpoint. Precision = TP/(TP+FP), recall = TP/(TP+FN), F1 is
+> public `GET /api/status`. Known misses: authentication on login/admin endpoints and data exposure behind the
+> admin header. Precision = TP/(TP+FP), recall = TP/(TP+FN), F1 is
 > their harmonic mean. This is one synthetic test API, so the figures are indicative rather than general.
 >
-> **Performance (measured, local machine, 3 runs):** about 285–291 HTTP requests per scan of 9 endpoints;
-> mean scan time 5–6 seconds; report generation under 1 second; concurrency configurable (default 5).
+> **Performance (measured, local machine, 3 runs):** about 370–380 HTTP requests per scan of 10 endpoints;
+> mean scan time about 5 seconds; report generation under 1 second; concurrency configurable (default 5).
 >
 > **Remediation check on Azure:** after fixing SQL injection, data exposure and BOLA in the test API, the
 > automatic Jenkins pipeline rescanned it: findings fell from 32 to 15 and critical findings from 5 to 0.
@@ -457,7 +466,7 @@ results), GitHub/GitLab webhooks and a command-line client"
 and delivered automatically by Jenkins"
 
 **Current deliverable 10:** "Validation - Testing completed against vulnerable APIs"
-**Replace with:** "Validation – Labelled benchmark (precision 0.950, recall 0.826, F1 0.884) and before/after
+**Replace with:** "Validation – Labelled benchmark (precision 0.966, recall 0.903, F1 0.933) and before/after
 remediation check (32 → 15 findings)"
 
 **Add deliverable 11:** "Multi-tenancy – Organizations, roles, projects, project API keys, verified scan targets and quotas"
@@ -572,7 +581,7 @@ Infrastructure and pipelines: ~1,000 lines (Terraform, Jenkinsfiles, Containerfi
 **Replace with:** "Cloud deployment on Microsoft Azure with automatic delivery through Jenkins"
 
 **Add bullets:**
-- "Measured detection quality on a labelled benchmark (precision 0.950, recall 0.826, F1 0.884)"
+- "Measured detection quality on a labelled benchmark (precision 0.966, recall 0.903, F1 0.933)"
 - "Multi-tenant use by several organizations and projects"
 
 **Current:** "All planned objectives have been achieved, and the platform is ready for use in authorized

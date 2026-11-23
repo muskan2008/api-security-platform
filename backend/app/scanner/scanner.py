@@ -17,6 +17,7 @@ from ..detectors import (
     DataExposureDetector,
     DetectorResult,
     InjectionDetector,
+    MisconfigurationDetector,
     RateLimitDetector,
 )
 from ..detectors.base import TestContext
@@ -24,7 +25,7 @@ from ..parsers.openapi_parser import OpenAPIParser, ParsedEndpoint
 
 logger = logging.getLogger(__name__)
 
-ALL_DETECTORS = ["bola", "auth", "data_exposure", "rate_limit", "injection"]
+ALL_DETECTORS = ["bola", "auth", "data_exposure", "rate_limit", "injection", "misconfig"]
 
 
 @dataclass
@@ -144,6 +145,7 @@ DETECTOR_FACTORIES: Dict[str, Callable[[ScanConfig], BaseDetector]] = {
     "data_exposure": lambda cfg: DataExposureDetector(),
     "rate_limit": lambda cfg: RateLimitDetector(burst_size=cfg.rate_limit_burst, burst_delay=cfg.rate_limit_delay),
     "injection": lambda cfg: InjectionDetector(),
+    "misconfig": lambda cfg: MisconfigurationDetector(),
 }
 
 
