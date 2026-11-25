@@ -114,6 +114,43 @@ def test_scan_ownership_isolation(client, auth_headers):
     assert scan_id not in [s["scan_id"] for s in client.get("/api/v1/scans", headers=other).json()]
 
 
+def test_mark_false_positive(client, auth_headers):
+    import xml.etree.ElementTree as ET
+
+    from app.api.webhook_routes import quality_gate
+    from app.core.database import SessionLocal
+    from app.models import Scan
+    from app.reporters.junit import build_junit
+
+    scan_id = _upload(client, auth_headers, enabled_detectors="injection").json()["scan_id"]
+    vulns = _wait(client, auth_headers, scan_id)["results"]["vulnerabilities"]
+    assert vulns and all(v["id"] and v["is_false_positive"] is False for v in vulns)
+    url = f"/api/v1/scans/{scan_id}/vulnerabilities/{{}}"
+
+    other, _ = register(client)
+    assert client.patch(url.format(vulns[0]["id"]), json={"is_false_positive": True}, headers=other).status_code == 404
+    assert client.patch(url.format(999999), json={"is_false_positive": True}, headers=auth_headers).status_code == 404
+
+    for v in vulns:
+        r = client.patch(url.format(v["id"]), json={"is_false_positive": True}, headers=auth_headers)
+        assert r.status_code == 200 and r.json()["id"] == v["id"] and r.json()["is_false_positive"] is True
+
+    detail = client.get(f"/api/v1/scans/{scan_id}", headers=auth_headers).json()
+    assert all(v["is_false_positive"] for v in detail["results"]["vulnerabilities"])
+    assert len(detail["results"]["vulnerabilities"]) == len(vulns)  # still listed so they can be restored
+    assert detail["total_vulnerabilities"] == 0 and detail["results"]["summary"]["total_vulnerabilities"] == 0
+    report = client.get(f"/api/v1/scans/{scan_id}/report/json", headers=auth_headers).json()
+    assert report["vulnerabilities"] == []
+    with SessionLocal() as db:
+        scan = db.get(Scan, scan_id)
+        assert quality_gate(scan, "low")["blocking_findings"] == 0
+        assert ET.fromstring(build_junit(scan)).get("failures") == "0"
+
+    r = client.patch(url.format(vulns[0]["id"]), json={"is_false_positive": False}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["is_false_positive"] is False
+    assert client.get(f"/api/v1/scans/{scan_id}", headers=auth_headers).json()["total_vulnerabilities"] == 1
+
+
 def test_report_regeneration_failure_returns_explicit_error(client, auth_headers, monkeypatch):
     from app.reporters import ReportGenerator
 

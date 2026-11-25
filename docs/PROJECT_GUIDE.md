@@ -598,6 +598,10 @@ some flaws were intentionally left.
 5. BOLA two-identity test assumes object 1 belongs to user A.
 6. Rate-limit check is small, not a load test.
 7. A clean scan does **not** mean the API is fully secure – it supports, not replaces, a penetration test.
+8. Some false positives can still happen. A user can click **Mark as false positive** on a finding in the
+   dashboard (and **Undo false positive** later). Marked findings stay visible but greyed out, and are left
+   out of the severity counts, the CI quality gate, JUnit results, reports and scan comparison. The mark
+   applies to that one scan only; a new scan reports the finding again.
 
 ## 19. Future work
 
@@ -743,7 +747,8 @@ Precision = 28/29 = 0.966; Recall = 28/31 = 0.903; F1 = 0.933.
 
 **Q: Why is precision more important in CI?**
 False positives break builds for no reason; developers stop trusting the tool. So we tuned for few false
-positives.
+positives. If one still appears, it can be marked as a false positive in the dashboard so it no longer
+counts against that scan's quality gate (the mark is per scan; a new scan reports it again).
 
 **Q: Why is recall lower?**
 The 3 misses need app knowledge: the admin endpoint accepts a fake admin header (and so leaks its data),

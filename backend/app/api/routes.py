@@ -194,6 +194,23 @@ async def get_scan(
     return scan_service.scan_detail(scan_service.get_visible_scan(db, current_user, scan_id))
 
 
+class FalsePositiveUpdate(BaseModel):
+    is_false_positive: bool
+
+
+@router.patch("/scans/{scan_id}/vulnerabilities/{vuln_id}")
+async def update_vulnerability(
+    scan_id: str,
+    vuln_id: int,
+    payload: FalsePositiveUpdate,
+    current_user: User = Depends(get_current_user_required),
+    db: Session = Depends(get_db),
+):
+    """Mark a finding as a false positive (or undo it). Flagged findings are excluded from counts, gate and reports."""
+    scan = scan_service.get_visible_scan(db, current_user, scan_id)
+    return scan_service.set_false_positive(db, scan, vuln_id, payload.is_false_positive)
+
+
 @router.get("/scans/{scan_id}/report/{format}")
 async def get_report(
     scan_id: str,

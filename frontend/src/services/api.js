@@ -77,6 +77,8 @@ export const scans = {
   list: async () => (await client.get('/scans')).data,
   get: async (scanId) => (await client.get(`/scans/${scanId}`)).data,
   remove: async (scanId) => (await client.delete(`/scans/${scanId}`)).data,
+  setFalsePositive: async (scanId, vulnId, isFalsePositive) =>
+    (await client.patch(`/scans/${scanId}/vulnerabilities/${vulnId}`, { is_false_positive: isFalsePositive })).data,
   create: async ({ specFile, targetUrl, authToken, authTokenSecondary, detectors, customHeaders, maxConcurrent, timeout }) => {
     const form = new FormData();
     form.append('spec_file', specFile);

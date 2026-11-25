@@ -14,7 +14,7 @@ jest.mock('./services/api', () => {
   return {
     ...actual,
     auth: { config: jest.fn(), login: jest.fn(), register: jest.fn(), me: jest.fn(), logout: jest.fn(), changePassword: jest.fn() },
-    scans: { list: jest.fn(), get: jest.fn(), create: jest.fn(), remove: jest.fn(), downloadReport: jest.fn() },
+    scans: { list: jest.fn(), get: jest.fn(), create: jest.fn(), remove: jest.fn(), downloadReport: jest.fn(), setFalsePositive: jest.fn() },
     history: { list: jest.fn(), trends: jest.fn(), stats: jest.fn(), compare: jest.fn() },
     orgs: { list: jest.fn(), create: jest.fn(), usage: jest.fn(), members: jest.fn(), addMember: jest.fn(), removeMember: jest.fn() },
     projects: {
@@ -60,6 +60,8 @@ beforeEach(() => {
       errors: [],
       vulnerabilities: [
         {
+          id: 11,
+          is_false_positive: false,
           severity: 'critical',
           title: "SQL Injection in 'query'",
           endpoint: 'POST /api/search',
@@ -109,6 +111,24 @@ test('lists scans, downloads PDF and renders results', async () => {
   expect(scans.downloadReport).toHaveBeenCalledWith('abc123', 'pdf');
   fireEvent.click(screen.getByRole('button', { name: /view details/i }));
   expect(await screen.findByText("SQL Injection in 'query'")).toBeInTheDocument();
+});
+
+test('marks a finding as a false positive and reloads the scan', async () => {
+  setToken('token');
+  const loaded = await scans.get();
+  const vuln = loaded.results.vulnerabilities[0];
+  scans.setFalsePositive.mockResolvedValue({ ...vuln, is_false_positive: true });
+  render(<App />);
+  fireEvent.click(await screen.findByText(/scans \(1\)/i));
+  fireEvent.click(await screen.findByRole('button', { name: /view details/i }));
+  scans.get.mockResolvedValue({
+    ...loaded,
+    results: { ...loaded.results, vulnerabilities: [{ ...vuln, is_false_positive: true }] },
+  });
+  fireEvent.click(await screen.findByRole('button', { name: /mark as false positive/i }));
+  expect(await screen.findByRole('button', { name: /undo false positive/i })).toBeInTheDocument();
+  expect(screen.getByText('False positive')).toBeInTheDocument();
+  expect(scans.setFalsePositive).toHaveBeenCalledWith('abc123', 11, true);
 });
 
 test('dashboard link from Jenkins (?scan=<id>) opens that scan after login and cleans the URL', async () => {

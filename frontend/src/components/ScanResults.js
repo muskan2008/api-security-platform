@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   CardContent,
+  Chip,
   Dialog,
   DialogActions,
   DialogContent,
@@ -22,10 +23,20 @@ import {
 import { CheckCircle, Download } from '@mui/icons-material';
 import { SEVERITIES, SeverityChip, SeverityIcon, formatDate, severityColors } from './common';
 
-const ScanResults = ({ scan, onDownload }) => {
+const ScanResults = ({ scan, onDownload, onToggleFalsePositive }) => {
   const [selected, setSelected] = useState(null);
+  const [busyId, setBusyId] = useState(null);
   const results = scan.results || {};
   const vulns = results.vulnerabilities || [];
+
+  const toggle = async (vuln) => {
+    setBusyId(vuln.id);
+    try {
+      await onToggleFalsePositive(scan.scan_id, vuln);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   return (
     <Box>
@@ -90,20 +101,28 @@ const ScanResults = ({ scan, onDownload }) => {
                 </TableRow>
               ) : (
                 vulns.map((vuln, idx) => (
-                  <TableRow key={idx} hover>
+                  <TableRow key={vuln.id ?? idx} hover sx={vuln.is_false_positive ? { opacity: 0.5 } : undefined}>
                     <TableCell>
                       <SeverityChip severity={vuln.severity} />
                     </TableCell>
-                    <TableCell>{vuln.title}</TableCell>
+                    <TableCell>
+                      {vuln.title}
+                      {vuln.is_false_positive && <Chip label="False positive" size="small" variant="outlined" sx={{ ml: 1 }} />}
+                    </TableCell>
                     <TableCell>
                       <code>{vuln.endpoint}</code>
                     </TableCell>
                     <TableCell>{vuln.owasp_category?.split(' ')[0]}</TableCell>
                     <TableCell>{vuln.confidence}</TableCell>
-                    <TableCell>
+                    <TableCell sx={{ whiteSpace: 'nowrap' }}>
                       <Button size="small" onClick={() => setSelected(vuln)}>
                         Details
                       </Button>
+                      {onToggleFalsePositive && vuln.id != null && (
+                        <Button size="small" color="inherit" disabled={busyId === vuln.id} onClick={() => toggle(vuln)}>
+                          {vuln.is_false_positive ? 'Undo false positive' : 'Mark as false positive'}
+                        </Button>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))

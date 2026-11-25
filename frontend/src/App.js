@@ -106,6 +106,16 @@ function App() {
     }
   };
 
+  const toggleFalsePositive = async (scanId, vuln) => {
+    try {
+      await scansApi.setFalsePositive(scanId, vuln.id, !vuln.is_false_positive);
+      setSelectedScan(await scansApi.get(scanId));
+      fetchScans();
+    } catch (err) {
+      setError(errorMessage(err, 'Failed to update finding'));
+    }
+  };
+
   const deleteScan = async (scanId) => {
     if (!window.confirm(`Delete scan ${scanId} and its reports?`)) return;
     try {
@@ -199,7 +209,7 @@ function App() {
           {tab === TABS.SCANS && (
             <ScanList scans={scanList} onRefresh={fetchScans} onView={viewScan} onDownload={download} onDelete={deleteScan} />
           )}
-          {tab === TABS.RESULTS && selectedScan && <ScanResults scan={selectedScan} onDownload={download} />}
+          {tab === TABS.RESULTS && selectedScan && <ScanResults scan={selectedScan} onDownload={download} onToggleFalsePositive={toggleFalsePositive} />}
           {tab === TABS.HISTORY && <ScanHistory onView={viewScan} />}
           {tab === TABS.PROJECTS && <Projects user={user} onView={viewScan} onError={setError} />}
         </Container>

@@ -185,14 +185,54 @@ def result_from_scan(scan: Scan) -> ScanResult:
     )
 
 
+def vulnerability_dict(v: Vulnerability) -> Dict[str, Any]:
+    return {
+        "id": v.id,
+        "is_false_positive": bool(v.is_false_positive),
+        "detector": v.detector or "",
+        "owasp_category": v.owasp_category,
+        "severity": v.severity,
+        "confidence": v.confidence or "high",
+        "title": v.title,
+        "description": v.description,
+        "endpoint": f"{v.endpoint_method or ''} {v.endpoint_path or ''}",
+        "endpoint_method": v.endpoint_method or "",
+        "endpoint_path": v.endpoint_path or "",
+        "remediation": v.remediation or "",
+        "cwe_id": v.cwe_id,
+        "cvss_score": v.cvss_score,
+        "evidence": v.evidence or {},
+    }
+
+
 def scan_detail(scan: Scan) -> Dict[str, Any]:
     detail = scan_summary(scan)
     detail["config"] = scan.config or {}
     detail["source_metadata"] = scan.source_metadata or {}
     detail["reports"] = sorted({r.format for r in scan.reports})
     if scan.status in (ScanStatus.COMPLETED.value, ScanStatus.FAILED.value):
-        detail["results"] = result_from_scan(scan).to_dict()
+        results = result_from_scan(scan).to_dict()
+        # The summary counts only open findings; the list also shows flagged ones so they can be restored.
+        results["vulnerabilities"] = [vulnerability_dict(v) for v in scan.vulnerabilities]
+        detail["results"] = results
     return detail
+
+
+def set_false_positive(db: Session, scan: Scan, vuln_id: int, flag: bool) -> Dict[str, Any]:
+    """Flag or unflag a finding; stored severity counts (gate, history, metrics) track open findings only."""
+    vuln = next((v for v in scan.vulnerabilities if v.id == vuln_id), None)
+    if vuln is None:
+        raise HTTPException(status_code=404, detail="Vulnerability not found")
+    vuln.is_false_positive = flag
+    open_findings = [v for v in scan.vulnerabilities if not v.is_false_positive]
+    scan.vulnerabilities_found = len(open_findings)
+    for severity in ("critical", "high", "medium", "low"):
+        setattr(scan, f"{severity}_count", sum(1 for v in open_findings if v.severity == severity))
+    # Cached report files are stale now; they are regenerated on the next download.
+    delete_scan_files(scan)
+    scan.reports = []
+    db.commit()
+    return vulnerability_dict(vuln)
 
 
 def _store_result(db: Session, scan: Scan, result: ScanResult) -> None:
