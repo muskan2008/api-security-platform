@@ -596,23 +596,23 @@ some flaws were intentionally left.
 
 ---
 
-## 17. Problems faced and how they were solved
+## 17. Challenges faced and what I learned
 
-Each row: what went wrong → how it was fixed, in plain words.
+Most challenges were about **learning new things**, not about code. Each row: the challenge → what I did → what I learned.
 
-| # | Problem (what went wrong) | Fix (what I did) |
-|---|---|---|
-| 1 | **I had no prior experience with Azure.** I didn't know which Azure services were needed or how they fit together: Container Apps (to run the app), Container Registry (to store images), PostgreSQL (database), Storage (files and Terraform state), Managed Identity (passwordless login for Jenkins). Terraform and running Jenkins in the cloud were also new to me. | Learned step by step: first made everything work **locally** with Podman, then read the Microsoft Learn docs and moved **one service at a time** to Azure, checking each worked before the next. Wrote everything in **Terraform** so the whole setup can be recreated (or deleted) with one command, and added **pause/resume** steps to control cost. |
-| 2 | **Attack requests never reached the code.** The search API expects a body like `{"query": "laptop", "limit": 10}`. At first the scanner sent only `{"query": "' OR '1'='1"}`. The API answered "422 – field `limit` is missing" and never ran the database query, so the SQL injection was missed. | The scanner now builds a **complete, valid body** from the OpenAPI file and puts the attack text into **one field only**: `{"query": "' OR '1'='1", "limit": 10}`. The request is accepted, reaches the database and the injection is found. |
-| 3 | **Normal errors looked like attacks (false alarms).** Some APIs return an error for *any* odd input, e.g. "invalid value". The scanner thought "error after my attack → injection!", even when the API was safe. | The scanner first sends a **normal value** (e.g. `laptop`) and remembers the answer (the "baseline"). Then it sends the attack. It reports injection only if the answer is **clearly different** from the baseline, e.g. a database error message appears or many more records come back. |
-| 4 | Jenkins stores its files on an Azure network drive, which caused permission errors for scripts and the SSH key. | Fixed the drive settings, and let builds run on the container's own disk. |
-| 5 | The cloud database already existed before I added database version tracking (migrations). | The migration tool recognises the existing tables and upgrades them safely, without losing data. |
-| 6 | The first report draft had *estimated* accuracy numbers. | Built a real **benchmark** with known answers, so the numbers are measured and repeatable. |
-| 7 | An Azure command crashed on Windows while showing build logs. | Started the build without live logs, then checked its result afterwards. |
-| 8 | Jenkins could not download Python packages from PyPI (Azure network blocked it). | Ran the tests locally and deployed with the test step skipped (`RUN_TESTS` off). |
+| # | Challenge | What I did | What I learned |
+|---|---|---|---|
+| 1 | **Azure was completely new to me.** I didn't know which cloud services were needed or how they fit together. | First made everything work on my laptop, then moved it to Azure **one piece at a time**, checking each step with the Microsoft Learn guides. | How a real cloud application is put together: hosting, database, storage, and secure logins between services. |
+| 2 | **Infrastructure as Code (Terraform) was new.** Clicking around the Azure portal was slow and hard to repeat. | Learned Terraform and described the whole setup in files. | The whole platform can be created, changed or deleted with one command – and it's repeatable and reviewable like code. |
+| 3 | **CI/CD with Jenkins in the cloud was new.** I had used Jenkins only as a user, never set it up. | Set up Jenkins on Azure with two pipelines: one for the app being tested, one for the platform itself. | How companies automate "build → deploy → test" on every code change, and how security fits into that flow. |
+| 4 | **Understanding API security deeply.** I knew the OWASP names, but not how attacks really work. | Studied OWASP API Top 10 and wrote a small "intentionally vulnerable" API to practise on. | Thinking like an attacker – and why each weakness happens in real code. |
+| 5 | **Making results trustworthy.** Early versions raised false alarms, and a tool that cries wolf gets ignored. | Changed the checks to compare against a normal response first, and kept a "secure" endpoint that must show zero findings. | In security tools, **trust matters more than finding everything** – developers must believe the alarms. |
+| 6 | **Proving the tool works.** At first I only had estimated accuracy numbers. | Built a test with known answers and measured precision, recall and F1. | How to evaluate a tool honestly with real, repeatable numbers instead of guesses. |
+| 7 | **Thinking about many customers (multi-tenancy) and safety.** A scanner could be misused to attack other people's websites. | Added organizations, roles, per-project keys, and "prove you own the website before scanning". | Designing for security and privacy from the start, not as an afterthought. |
+| 8 | **Cloud cost and outages outside my control.** Azure costs money even when idle, and once Jenkins could not reach the Python package site. | Wrote pause/resume steps to stop costs, and found a safe workaround to still deploy. | Real projects need planning for cost and for things going wrong – not just working code. |
 
-**Viva tip:** start with #1 – it shows you can learn a new technology on your own. Then explain #2 and #3 –
-they show you understand how the scanner works and how it avoids false alarms.
+**Viva tip:** pick 2–3 rows and tell them as a short story: *"I didn't know X → I did Y → now I understand Z."*
+Interviewers care more about **how you learn and solve problems** than about tool names.
 
 ---
 
