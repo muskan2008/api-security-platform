@@ -387,23 +387,44 @@ Login is with email/password → JWT token (valid 60 minutes).
 
 ## 12. Multi-tenancy (many companies on one platform)
 
-- **Organization** = a customer company. Users are **members** with a **role**:
-  - owner / admin – manage projects, keys, targets, members
-  - member – see scans
-  - viewer – read only
-- **Project** = one application/pipeline, with its own quality-gate threshold (e.g. fail on "high").
-- **Project API key** – used by Jenkins/CI instead of a password. Format `asp_<prefix>_<secret>`.
-  - Shown **only once** when created.
-  - Stored only as a **SHA-256 hash** (like a password) – even the database can't reveal it.
-  - Can be **revoked** any time; "last used" time is recorded.
-  - Can only create/read scans of **its own project**.
-- **Verified scan targets** – to stop people using the platform to attack others' websites, an organization
-  must **prove it owns a host** before scanning it:
-  - put a token in a **DNS TXT record** `_asp-verification.<host>`, or
-  - serve it at `https://<host>/.well-known/asp-verification.txt`, or
-  - a platform admin approves it (for internal hosts like `vulnerable-api`).
-- **Monthly quota** – default 500 scans per organization (HTTP 429 after that).
-- Other organizations' scans return **404 Not Found** (not 403), so even scan IDs are not revealed.
+**Idea in one line:** many companies share one platform, like tenants in one office building, but each
+company sees only its own work.
+
+| Term | Simple meaning | Example |
+|---|---|---|
+| **Organization** | One company using the platform | "Demo Company" |
+| **Role** | What a person may do inside that company | see below |
+| **Project** | One app of that company, with its own "fail the build if…" rule | "Payments API" fails on *high* |
+| **Project API key** | Jenkins' password for one project | `asp_ab12cd_9fK...` |
+| **Verified target** | A website the company has proved it owns, so it may scan it | `api.demo.com` |
+| **Monthly quota** | Maximum scans per month (500) | 501st scan → "429 Too Many Requests" |
+
+**Roles (like office access cards):**
+- **Owner / Admin** – the manager: creates projects, keys, targets, adds people.
+- **Member** – normal employee: sees the company's scans.
+- **Viewer** – visitor: can only look.
+
+(Every user also has a personal **New Scan** space; roles only control what they can do *inside the company*.)
+
+**Project API key – 4 facts:**
+1. An owner/admin creates it in **Projects → API keys** and sees it **only once**.
+2. It is saved in **Jenkins credentials** (`asp-ci-api-key`); Jenkins sends it as `X-API-Key` with each scan.
+3. The platform stores only its **hash** (scrambled fingerprint), so the real key can't be read from the database.
+4. It works only for **its own project** and can be **revoked** any time.
+
+**Verified targets – "prove you own the house before testing its locks":**
+A scanner sends attack-like requests, so a company may only scan websites it owns. The platform gives a
+secret code, and the company proves ownership in one of three ways:
+1. **DNS record** – add the code as a TXT record named `_asp-verification.<host>` in the domain's DNS
+   settings. Only the domain owner can change DNS.
+2. **Website file** – put the code in a file at `https://<host>/.well-known/asp-verification.txt`. Only the
+   site owner can upload files there.
+3. **Admin approval** – for internal test hosts such as `vulnerable-api`, which have no public DNS.
+
+The platform then checks that the code is really there and marks the target **Verified**.
+
+**Privacy rule:** if another company opens your scan, it gets **"404 Not Found"** instead of "403 Forbidden",
+so it can't even learn that the scan exists.
 
 ---
 
