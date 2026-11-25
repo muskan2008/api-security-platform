@@ -602,16 +602,15 @@ Each row: what went wrong → how it was fixed, in plain words.
 
 | # | Problem (what went wrong) | Fix (what I did) |
 |---|---|---|
-| 1 | Docker wasn't allowed on my laptop. | Used **Podman** (a free Docker replacement). In the cloud, Azure builds the images itself. |
-| 2 | Attack requests were rejected *before* reaching the code, because the body was incomplete (e.g. a missing required field). | Send a **complete, valid body** and change only **one** field to the attack value. |
-| 3 | Normal error messages were wrongly reported as injection. | First send a **normal value** and remember the answer, then compare. Only a *different* answer counts. |
-| 4 | Jenkins stores its files on an Azure network drive, which caused permission errors for scripts and the SSH key. | Fixed the drive settings, and let builds run on the container's own disk. |
-| 5 | The cloud database already existed before I added database version tracking (migrations). | The migration tool recognises the existing tables and upgrades them safely, without losing data. |
-| 6 | The first report draft had *estimated* accuracy numbers. | Built a real **benchmark** with known answers, so the numbers are measured and repeatable. |
-| 7 | An Azure command crashed on Windows while showing build logs. | Started the build without live logs, then checked its result afterwards. |
-| 8 | Jenkins could not download Python packages from PyPI (Azure network blocked it). | Ran the tests locally and deployed with the test step skipped (`RUN_TESTS` off). |
+| 1 | **Attack requests never reached the code.** The search API expects a body like `{"query": "laptop", "limit": 10}`. At first the scanner sent only `{"query": "' OR '1'='1"}`. The API answered "422 – field `limit` is missing" and never ran the database query, so the SQL injection was missed. | The scanner now builds a **complete, valid body** from the OpenAPI file and puts the attack text into **one field only**: `{"query": "' OR '1'='1", "limit": 10}`. The request is accepted, reaches the database and the injection is found. |
+| 2 | **Normal errors looked like attacks (false alarms).** Some APIs return an error for *any* odd input, e.g. "invalid value". The scanner thought "error after my attack → injection!", even when the API was safe. | The scanner first sends a **normal value** (e.g. `laptop`) and remembers the answer (the "baseline"). Then it sends the attack. It reports injection only if the answer is **clearly different** from the baseline, e.g. a database error message appears or many more records come back. |
+| 3 | Jenkins stores its files on an Azure network drive, which caused permission errors for scripts and the SSH key. | Fixed the drive settings, and let builds run on the container's own disk. |
+| 4 | The cloud database already existed before I added database version tracking (migrations). | The migration tool recognises the existing tables and upgrades them safely, without losing data. |
+| 5 | The first report draft had *estimated* accuracy numbers. | Built a real **benchmark** with known answers, so the numbers are measured and repeatable. |
+| 6 | An Azure command crashed on Windows while showing build logs. | Started the build without live logs, then checked its result afterwards. |
+| 7 | Jenkins could not download Python packages from PyPI (Azure network blocked it). | Ran the tests locally and deployed with the test step skipped (`RUN_TESTS` off). |
 
-**Viva tip:** pick 2 problems (e.g. #2 and #3) and explain them well – they show you understand false
+**Viva tip:** pick 2 problems (e.g. #1 and #2) and explain them well – they show you understand false
 positives and how the scanner works.
 
 ---
