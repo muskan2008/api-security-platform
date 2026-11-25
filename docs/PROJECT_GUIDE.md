@@ -598,58 +598,79 @@ some flaws were intentionally left.
 
 ## 17. Problems faced and how they were solved
 
-| Problem | Solution |
-|---|---|
-| Docker not available on laptop | Used Podman; cloud images built by Azure Container Registry |
-| Injection probes rejected by input validation | Build full valid request bodies with one field replaced |
-| Injection false positives on normal errors | Compare with a benign baseline response |
-| Jenkins on Azure file share: permission errors (scripts, SSH key) | Correct mount options; builds run on local disk |
-| Existing database created before migrations | Migration tool detects the matching version and upgrades safely |
-| Estimated accuracy figures in early draft | Replaced with a measured, repeatable benchmark |
-| Azure CLI log streaming crashed on Windows | Build without log streaming, check status after |
+Each row: what went wrong → how it was fixed, in plain words.
+
+| # | Problem (what went wrong) | Fix (what I did) |
+|---|---|---|
+| 1 | Docker wasn't allowed on my laptop. | Used **Podman** (a free Docker replacement). In the cloud, Azure builds the images itself. |
+| 2 | Attack requests were rejected *before* reaching the code, because the body was incomplete (e.g. a missing required field). | Send a **complete, valid body** and change only **one** field to the attack value. |
+| 3 | Normal error messages were wrongly reported as injection. | First send a **normal value** and remember the answer, then compare. Only a *different* answer counts. |
+| 4 | Jenkins stores its files on an Azure network drive, which caused permission errors for scripts and the SSH key. | Fixed the drive settings, and let builds run on the container's own disk. |
+| 5 | The cloud database already existed before I added database version tracking (migrations). | The migration tool recognises the existing tables and upgrades them safely, without losing data. |
+| 6 | The first report draft had *estimated* accuracy numbers. | Built a real **benchmark** with known answers, so the numbers are measured and repeatable. |
+| 7 | An Azure command crashed on Windows while showing build logs. | Started the build without live logs, then checked its result afterwards. |
+| 8 | Jenkins could not download Python packages from PyPI (Azure network blocked it). | Ran the tests locally and deployed with the test step skipped (`RUN_TESTS` off). |
+
+**Viva tip:** pick 2 problems (e.g. #2 and #3) and explain them well – they show you understand false
+positives and how the scanner works.
 
 ---
 
 ## 18. Limitations (be honest – interviewers like this)
 
-1. Only 5 of 10 OWASP categories, and only their black-box checks (no billing limits, server patch levels, TLS setup).
-2. Benchmark is one small API written by me → results are indicative, not universal.
-3. No business-logic testing (needs human understanding of the app).
-4. Needs an OpenAPI file; no GraphQL, gRPC, SOAP.
-5. BOLA two-identity test assumes object 1 belongs to user A.
-6. Rate-limit check is small, not a load test.
-7. A clean scan does **not** mean the API is fully secure – it supports, not replaces, a penetration test.
-8. Some false positives can still happen. A user can click **Mark as false positive** on a finding in the
-   dashboard (and **Undo false positive** later). Marked findings stay visible but greyed out, and are left
-   out of the severity counts, the CI quality gate, JUnit results, reports and scan comparison. The mark
-   applies to that one scan only; a new scan reports the finding again.
+What the project **cannot** do (yet), in simple words:
+
+1. **Covers 5 of the 10 OWASP risks.** And only what can be tested from outside – not things like server
+   patch levels or billing limits.
+2. **Tested on one small API that I wrote.** The accuracy numbers are a good sign, but not proof for every API.
+3. **Doesn't understand business rules.** E.g. it can't know that "a coupon should only be used once".
+4. **Needs an OpenAPI (YAML/JSON) file.** It can't test GraphQL, gRPC or SOAP APIs.
+5. **Simple guess in the two-user BOLA test:** it assumes object 1 belongs to user A.
+6. **Rate-limit check is small** (about 20 quick requests). It is not a load / stress test.
+7. **"No findings" ≠ "100% secure".** It helps developers find common problems early; it does not replace a
+   human penetration tester.
+8. **Some false alarms can still happen.** The user can click **Mark as false positive** on a finding. It is
+   then greyed out and no longer fails the build or counts in reports. This applies to that one scan only.
+
+**Viva tip:** say limitations calmly and add the plan from section 19 – e.g. "Only 5 categories today;
+API5 and API7 are next."
+
+---
 
 ## 19. Future work
 
-- Add API5 (function-level authorization) and API7 (SSRF).
-- Stateful test chains (create → read → update → delete), like RESTler.
-- Machine learning to rank findings and reduce false positives.
-- GraphQL support and API discovery from traffic.
-- Jira / GitHub Issues tickets, Slack/Teams alerts, single sign-on, audit logs.
-- Test on more real-world APIs (e.g. OWASP crAPI, VAmPI).
+What I would add next, and why:
+
+| Idea | Simple meaning | Why it helps |
+|---|---|---|
+| **API5 and API7 checks** | API5: can a normal user call admin functions? API7 (SSRF): can the server be tricked into calling internal URLs? | Covers 7 of 10 OWASP risks. |
+| **Multi-step tests** | Create → read → update → delete an object in a chain, like the tool RESTler. | Finds bugs that only appear after several steps. |
+| **Smarter ranking** | Use machine learning to sort findings by how likely they are real. | Fewer false alarms reach developers. |
+| **More API types** | Support GraphQL; discover APIs from real traffic. | Not every API has an OpenAPI file. |
+| **Team integrations** | Auto-create Jira / GitHub issues, Slack / Teams alerts, company login (SSO), audit logs. | Fits how real companies work. |
+| **Test on more APIs** | Public practice APIs like OWASP crAPI and VAmPI. | Makes the accuracy numbers more convincing. |
 
 ---
 
 ## 20. Comparison with existing tools
 
-| Tool | What it is | Difference from our project |
-|---|---|---|
-| Burp Suite | Manual testing proxy (expert tool) | Ours is automatic and runs in CI |
-| OWASP ZAP | Open-source web scanner | Generic web rules; ours has API-specific detectors like BOLA |
-| Postman | API development / functional testing | Security tests must be scripted by hand |
-| SoapUI | API functional testing | Limited security checks |
-| Acunetix | Commercial web scanner | Paid licence; general web focus |
-| Checkmarx | Enterprise security suite | Heavy, expensive |
-| 42Crunch | API security platform | Strong spec audit; commercial |
-| StackHawk | Developer-first scanner | Based on ZAP engine; commercial |
+**Short answer:** other tools are either **manual** (an expert must drive them), **general web scanners**
+(not built for APIs), or **paid**. Ours is **automatic, API-focused, built into Jenkins, and free to host**.
 
-**Our unique mix:** spec-driven + API-specific checks + Jenkins quality gate + JUnit results + hosted
-multi-tenant + verified targets + open and self-hostable.
+| Tool | What it is (simple) | How ours is different |
+|---|---|---|
+| **Burp Suite** | A tool where a security expert manually intercepts and changes requests | Ours runs **automatically** on every build, no expert needed |
+| **OWASP ZAP** | A free general website scanner | Ours has **API-specific** checks like BOLA and mass assignment |
+| **Postman** | A tool to send and test API requests | Security tests must be **written by hand**; ours generates them |
+| **SoapUI** | API functional testing tool | Very few security checks |
+| **Acunetix** | Paid website scanner | **Paid**; focuses on websites, not APIs |
+| **Checkmarx** | Large enterprise security suite | **Expensive and heavy** for small teams |
+| **42Crunch** | Paid API security platform | Mainly checks the spec file; **paid** |
+| **StackHawk** | Paid developer scanner built on ZAP | **Paid**; ours is open and self-hosted |
+
+**What makes ours special (in one breath):** it reads the OpenAPI file, generates API-specific tests,
+fails the Jenkins build on serious findings, gives JUnit results and reports, supports many companies
+safely, only scans websites you have proved you own, and anyone can host it.
 
 ---
 
