@@ -8,12 +8,11 @@ import httpx
 from .conftest import ROOT, vuln_transport
 
 
-def _scan(spec_text, app):
+def _scan(spec_text, app, detectors=("bola", "data_exposure", "injection")):
     from app.scanner.scanner import ScanConfig, SecurityScanner
 
     transport = httpx.ASGITransport(app=app, client=("10.1.2.3", 4321))
-    config = ScanConfig(target_url="http://vuln.test", transport=transport,
-                        enabled_detectors=["bola", "data_exposure", "injection"])
+    config = ScanConfig(target_url="http://vuln.test", transport=transport, enabled_detectors=list(detectors))
     return asyncio.run(SecurityScanner().scan(spec_text, config))
 
 
@@ -34,3 +33,18 @@ def test_fixed_mode_removes_injection_exposure_and_bola(spec_text, monkeypatch):
     assert any(path in fixed_paths for _, _, path in before)
     assert not [f for f in after if f[2] in fixed_paths], after
     assert len(after) < len(before)
+
+
+def test_all_fixes_pass_the_high_quality_gate(spec_text, monkeypatch):
+    """With every fix on, no critical/high findings remain, so a CI gate on "high" passes."""
+    from app.scanner.scanner import ALL_DETECTORS
+
+    monkeypatch.setenv("FIXED_VULNERABILITIES", "all")
+    monkeypatch.setenv("VULN_DB_PATH", os.path.join(os.path.dirname(os.environ["VULN_DB_PATH"]), "fixed-all.db"))
+    spec = importlib.util.spec_from_file_location("vulnerable_api_all_fixed", os.path.join(ROOT, "vulnerable-api", "app.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    result = _scan(spec_text, module.app, ALL_DETECTORS)
+    blocking = [(v.severity, v.endpoint_path, v.title) for v in result.vulnerabilities if v.severity in ("critical", "high")]
+    assert result.errors == [] and blocking == []

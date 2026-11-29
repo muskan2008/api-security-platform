@@ -15,7 +15,7 @@ Vulnerabilities demonstrated:
 """
 from fastapi import FastAPI, HTTPException, Header, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 from collections import defaultdict, deque
 from typing import Deque, Dict, Optional, List
@@ -40,7 +40,7 @@ class _CorsExceptSecure:
                                    allow_methods=["*"], allow_headers=["*"])
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["path"].startswith("/api/secure"):
+        if scope["type"] == "http" and (scope["path"].startswith("/api/secure") or fixed("cors")):
             return await self.app(scope, receive, send)
         return await self.cors(scope, receive, send)
 
@@ -51,9 +51,12 @@ app.add_middleware(_CorsExceptSecure)
 DB_PATH = os.getenv("VULN_DB_PATH", "./vulnerable.db")
 SPEC_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "openapi.yaml")
 
-# Demonstrates remediation: FIXED_VULNERABILITIES=sqli,data_exposure,bola,mass_assignment (or "all").
-# Unset (the default) keeps every vulnerability, as the tests and benchmark expect.
-_FIXED = {v.strip().lower() for v in os.getenv("FIXED_VULNERABILITIES", "").split(",") if v.strip()}
+# Demonstrates remediation: FIXED_VULNERABILITIES=sqli,data_exposure,bola,mass_assignment,cors,rate_limit,debug
+# (or "all"). FIXES_IN_CODE does the same from source, so shipping a fix is a normal code change.
+# Both empty (the default) keeps every vulnerability, as the tests and benchmark expect.
+FIXES_IN_CODE = ""
+_FIXED = {v.strip().lower() for v in (os.getenv("FIXED_VULNERABILITIES", "") + "," + FIXES_IN_CODE).split(",")
+          if v.strip()}
 
 
 def fixed(name: str) -> bool:
@@ -361,6 +364,8 @@ async def debug_info():
     """
     VULNERABLE: Debug information exposed
     """
+    if fixed("debug"):
+        raise HTTPException(status_code=404, detail="Not Found")
     return {
         "database_path": DB_PATH,
         "server_info": "Python/FastAPI",
@@ -493,6 +498,22 @@ async def secure_get_order(order_id: int, request: Request, response: Response, 
     if not order:
         raise HTTPException(status_code=404, detail="Order not found", headers=rl_headers)
     return {"id": order[0], "product": order[1], "status": order[2]}
+
+
+@app.middleware("http")
+async def _rate_limit_all(request: Request, call_next):
+    """Fix "rate_limit": rate limiting and security headers on every API endpoint."""
+    path = request.url.path
+    if not fixed("rate_limit") or not path.startswith("/api/") or path.startswith("/api/secure"):
+        return await call_next(request)
+    client = request.client.host if request.client else "unknown"
+    try:
+        headers = _rate_limit(f"{client} {path}")
+    except HTTPException as exc:
+        return JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+    response = await call_next(request)
+    response.headers.update(headers)
+    return response
 
 
 if __name__ == "__main__":
