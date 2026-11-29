@@ -187,8 +187,8 @@ cd frontend && npm ci && npm test       # frontend
 
 - Only scan APIs you are authorised to test; scan targets must be listed in `ALLOWED_TARGET_HOSTS`
   and, for project keys, verified by the organization.
-- The demo target can show remediation: `FIXED_VULNERABILITIES=sqli,data_exposure,bola` (or `all`)
-  fixes those flaws in `vulnerable-api`. It is unset locally/in tests and set by default on Azure
+- The demo target can show remediation: `FIXED_VULNERABILITIES=sqli,data_exposure,bola` (also `mass_assignment`,
+  `cors`, `rate_limit`, `debug`, or `all`, which passes the CI quality gate) fixes those flaws in `vulnerable-api`. It is unset locally/in tests and set by default on Azure
   (`fixed_vulnerabilities` Terraform variable; set it to `""` for the fully vulnerable version).
 - Findings are heuristic security checks, not a certification. Measured accuracy and corrections to
   the dissertation report are in [docs/REPORT_CORRECTIONS.md](docs/REPORT_CORRECTIONS.md).

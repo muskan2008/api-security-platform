@@ -354,9 +354,12 @@ answers in advance:
 
 All endpoints except the secure one also have **permissive CORS** and no security headers (API8).
 
-A setting `FIXED_VULNERABILITIES=sqli,data_exposure,bola` turns on fixes for SQL injection, data exposure
-and BOLA – used to demonstrate the before/after improvement. Azure runs with these fixes on; tests and the
-benchmark use the vulnerable version.
+A setting `FIXED_VULNERABILITIES` turns on fixes, used to demonstrate the before/after improvement:
+`sqli`, `data_exposure`, `bola`, `mass_assignment`, `cors`, `rate_limit`, `debug`, or `all`. Azure runs with
+`sqli,data_exposure,bola`; tests and the benchmark use the vulnerable version. With `all`, no high or critical
+findings remain, so a Jenkins build **passes** the quality gate. The same fixes can be shipped as a code change
+(`FIXES_IN_CODE = "all"` in `vulnerable-api/app.py`); the demo video shows build #27 failing (UNSTABLE) and,
+after the fix is pushed, build #28 passing (SUCCESS).
 
 ---
 
