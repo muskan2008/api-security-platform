@@ -32,3 +32,6 @@ jenkins-initial-admin-password.txt
 github-deploy-key
 github-deploy-key.pub
 jenkins-credentials.txt
+
+# Private notes (passwords) – never commit
+*.local.md
