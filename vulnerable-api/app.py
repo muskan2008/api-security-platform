@@ -4,6 +4,8 @@ Vulnerable Test API for Security Scanner Demonstration
 This API intentionally contains security vulnerabilities for testing purposes.
 DO NOT USE IN PRODUCTION - Educational/Testing purposes only.
 
+Demo note: any change to this file triggers the automated Jenkins build -> deploy -> scan.
+
 Vulnerabilities demonstrated:
 - BOLA (Broken Object Level Authorization)
 - Broken Authentication
