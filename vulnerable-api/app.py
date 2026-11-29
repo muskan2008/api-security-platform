@@ -54,7 +54,7 @@ SPEC_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "openapi.ya
 # Demonstrates remediation: FIXED_VULNERABILITIES=sqli,data_exposure,bola,mass_assignment,cors,rate_limit,debug
 # (or "all"). FIXES_IN_CODE does the same from source, so shipping a fix is a normal code change.
 # Both empty (the default) keeps every vulnerability, as the tests and benchmark expect.
-FIXES_IN_CODE = "all"
+FIXES_IN_CODE = ""
 _FIXED = {v.strip().lower() for v in (os.getenv("FIXED_VULNERABILITIES", "") + "," + FIXES_IN_CODE).split(",")
           if v.strip()}
 
